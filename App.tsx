@@ -5,6 +5,7 @@ import {
   useColorScheme, useWindowDimensions,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import Svg, { Circle, Ellipse, G, Line, Path, Polygon, Rect } from 'react-native-svg';
 import * as Location from 'expo-location';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Sharing from 'expo-sharing';
@@ -23,60 +24,227 @@ type Screen = 'login' | 'calendar' | 'settings' | 'profile' | 'theme' | 'notif';
 type PanelId = 'escala' | 'extras' | 'resumo' | 'horas' | 'clima' | null;
 
 function Panel({ open, pal, children }: { open: boolean; pal: Palette; children: React.ReactNode }) {
-  const anim = useRef(new Animated.Value(0)).current;
-  const [height, setHeight] = useState(0);
+  // Mede o conteúdo fora do fluxo (absolute) para a altura real nunca ficar
+  // presa em 0 pelo recorte do contêiner — era o bug que impedia abrir.
+  const heightAnim = useRef(new Animated.Value(0)).current;
+  const opacityAnim = useRef(new Animated.Value(0)).current;
+  const [contentH, setContentH] = useState(0);
   const [mounted, setMounted] = useState(open);
+  const wasOpen = useRef(false);
+
   useEffect(() => {
-    if (open) setMounted(true);
-    Animated.timing(anim, {
-      toValue: open ? 1 : 0, duration: 900,
-      easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: false,
-    }).start(({ finished }) => { if (finished && !open) setMounted(false); });
-  }, [open, anim]);
+    if (open) {
+      setMounted(true);
+    } else if (mounted) {
+      Animated.parallel([
+        Animated.timing(heightAnim, { toValue: 0, duration: 650, easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: false }),
+        Animated.timing(opacityAnim, { toValue: 0, duration: 450, useNativeDriver: false }),
+      ]).start(({ finished }) => { if (finished) setMounted(false); });
+    }
+    wasOpen.current = open;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  useEffect(() => {
+    if (open && contentH > 0) {
+      Animated.parallel([
+        Animated.timing(heightAnim, {
+          toValue: contentH, duration: 900,
+          easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: false,
+        }),
+        Animated.timing(opacityAnim, { toValue: 1, duration: 700, useNativeDriver: false }),
+      ]).start();
+    }
+  }, [open, contentH, heightAnim, opacityAnim]);
+
   if (!mounted) return null;
   return (
-    <Animated.View style={{
-      height: anim.interpolate({ inputRange: [0, 1], outputRange: [0, Math.max(height, 1)] }),
-      opacity: anim, overflow: 'hidden',
-    }}>
-      <View onLayout={e => setHeight(e.nativeEvent.layout.height)}
-        style={[styles.panel, { backgroundColor: pal.surface, borderColor: pal.border }]}>
-        {children}
+    <Animated.View
+      pointerEvents={open ? 'auto' : 'none'}
+      style={{ height: heightAnim, opacity: opacityAnim, overflow: 'hidden' }}>
+      <View
+        onLayout={e => {
+          const h = Math.ceil(e.nativeEvent.layout.height);
+          if (h > 0 && Math.abs(h - contentH) > 1) setContentH(h);
+        }}
+        style={{ position: 'absolute', left: 0, right: 0, top: 0 }}>
+        <View style={[styles.panel, { backgroundColor: pal.surface, borderColor: pal.border }]}>
+          {children}
+        </View>
       </View>
     </Animated.View>
   );
 }
 
-function PulledBanner({ greeting, attraction, pal }: { greeting: string; attraction: string; pal: Palette }) {
+function AttractionScene({ themeId }: { themeId: string }) {
+  // Ceninha desenhada em SVG (sem emoji), uma atração por festividade.
+  if (themeId === 'natal') {
+    return (
+      <Svg width={118} height={58} viewBox="0 0 118 58">
+        {/* rena */}
+        <G>
+          <Ellipse cx={102} cy={34} rx={11} ry={7} fill="#8d5a33" />
+          <Circle cx={112} cy={26} r={5} fill="#a06a3d" />
+          <Circle cx={116} cy={27} r={2} fill="#d32f2f" />
+          <Path d="M110 22 L106 12 M106 12 L102 15 M106 12 L108 8" stroke="#6d4525" strokeWidth={2} fill="none" strokeLinecap="round" />
+          <Path d="M96 40 L92 50 M106 40 L108 50" stroke="#6d4525" strokeWidth={3} strokeLinecap="round" />
+          <Rect x={94} y={29} width={5} height={9} rx={2} fill="#c62828" />
+          <Circle cx={96.5} cy={38} r={2} fill="#f2b705" />
+        </G>
+        {/* trenó */}
+        <Path d="M14 44 Q16 34 30 33 L62 33 Q70 33 68 40 Q66 46 56 46 L24 46 Q14 46 14 44Z" fill="#c62828" />
+        <Path d="M14 44 Q6 44 6 38" stroke="#f2b705" strokeWidth={3} fill="none" strokeLinecap="round" />
+        <Path d="M10 52 L72 52 M24 46 L22 52 M58 46 L60 52" stroke="#f2b705" strokeWidth={3} strokeLinecap="round" />
+        <Rect x={18} y={36} width={44} height={4} rx={2} fill="#8e1414" />
+        {/* saco de presentes */}
+        <Ellipse cx={26} cy={28} rx={9} ry={10} fill="#2e7d32" />
+        <Rect x={22} y={17} width={8} height={5} rx={2} fill="#1b5e20" />
+        {/* Papai Noel */}
+        <Ellipse cx={48} cy={29} rx={10} ry={9} fill="#c62828" />
+        <Rect x={39} y={31} width={18} height={4} fill="#263238" />
+        <Rect x={45} y={31} width={6} height={4} fill="#f2b705" />
+        <Circle cx={48} cy={16} r={7} fill="#f6c79b" />
+        <Path d="M41 18 Q48 30 55 18 Q52 24 48 24 Q44 24 41 18Z" fill="#ffffff" />
+        <Path d="M41 13 Q48 2 58 8 Q50 10 55 13Z" fill="#c62828" />
+        <Rect x={40} y={12} width={16} height={4} rx={2} fill="#ffffff" />
+        <Circle cx={58} cy={9} r={3} fill="#ffffff" />
+        <Path d="M56 28 L72 34" stroke="#c62828" strokeWidth={5} strokeLinecap="round" />
+        <Path d="M72 34 L96 31" stroke="#8d6e63" strokeWidth={1.6} />
+      </Svg>
+    );
+  }
+  if (themeId === 'ano-novo') {
+    return (
+      <Svg width={104} height={58} viewBox="0 0 104 58">
+        <G transform="rotate(38 52 28)">
+          <Path d="M52 2 Q64 16 64 34 L40 34 Q40 16 52 2Z" fill="#eceff1" />
+          <Path d="M52 2 Q58 10 60 18 L44 18 Q46 10 52 2Z" fill="#c62828" />
+          <Circle cx={52} cy={26} r={5} fill="#4fc3f7" stroke="#90a4ae" strokeWidth={2} />
+          <Path d="M40 34 L30 46 L42 44Z" fill="#c62828" />
+          <Path d="M64 34 L74 46 L62 44Z" fill="#c62828" />
+          <Path d="M46 40 Q52 56 58 40Z" fill="#fb8c00" />
+          <Path d="M49 40 Q52 50 55 40Z" fill="#f2b705" />
+        </G>
+        <Circle cx={16} cy={12} r={2} fill="#f2b705" /><Circle cx={88} cy={10} r={2} fill="#f2b705" />
+        <Circle cx={94} cy={24} r={1.6} fill="#fff59d" /><Circle cx={10} cy={30} r={1.6} fill="#fff59d" />
+      </Svg>
+    );
+  }
+  if (themeId === 'carnaval') {
+    return (
+      <Svg width={104} height={58} viewBox="0 0 104 58">
+        <Path d="M52 6 L88 34 Q70 26 52 34 Q34 26 16 34Z" fill="#e91e63" />
+        <Path d="M52 6 L70 30 Q61 26 52 34 Q43 26 34 30Z" fill="#f2b705" />
+        <Path d="M52 6 L88 34 Q79 29 70 30Z" fill="#00acc1" />
+        <Path d="M52 6 L16 34 Q25 29 34 30Z" fill="#7b1fa2" />
+        <Line x1={52} y1={30} x2={52} y2={52} stroke="#6d4c41" strokeWidth={3} strokeLinecap="round" />
+        <Path d="M52 52 Q52 57 46 55" stroke="#6d4c41" strokeWidth={3} fill="none" strokeLinecap="round" />
+        <Circle cx={52} cy={5} r={3} fill="#f2b705" />
+        <Rect x={14} y={44} width={6} height={3} fill="#00acc1" transform="rotate(24 17 45)" />
+        <Rect x={84} y={44} width={6} height={3} fill="#e91e63" transform="rotate(-20 87 45)" />
+        <Rect x={76} y={12} width={6} height={3} fill="#f2b705" transform="rotate(30 79 13)" />
+      </Svg>
+    );
+  }
+  if (themeId === 'pascoa') {
+    return (
+      <Svg width={104} height={58} viewBox="0 0 104 58">
+        <Ellipse cx={44} cy={38} rx={17} ry={14} fill="#eceff1" />
+        <Circle cx={60} cy={26} r={11} fill="#f5f7f8" />
+        <Ellipse cx={54} cy={8} rx={4} ry={11} fill="#eceff1" transform="rotate(-10 54 8)" />
+        <Ellipse cx={54} cy={9} rx={2} ry={7} fill="#f8bbd0" transform="rotate(-10 54 9)" />
+        <Ellipse cx={64} cy={8} rx={4} ry={11} fill="#eceff1" transform="rotate(12 64 8)" />
+        <Ellipse cx={64} cy={9} rx={2} ry={7} fill="#f8bbd0" transform="rotate(12 64 9)" />
+        <Circle cx={64} cy={24} r={1.8} fill="#263238" />
+        <Circle cx={70} cy={29} r={2} fill="#f48fb1" />
+        <Ellipse cx={34} cy={52} rx={10} ry={4} fill="#cfd8dc" />
+        <Path d="M74 34 Q88 30 90 42 L78 46 Q72 40 74 34Z" fill="#a1887f" />
+        <Ellipse cx={83} cy={34} rx={6} ry={8} fill="#f06292" />
+        <Path d="M78 34 Q83 30 88 34" stroke="#fff" strokeWidth={2} fill="none" />
+      </Svg>
+    );
+  }
+  if (themeId === 'festa-junina') {
+    return (
+      <Svg width={104} height={58} viewBox="0 0 104 58">
+        <Rect x={26} y={16} width={14} height={30} rx={3} fill="#c62828" />
+        <Rect x={64} y={16} width={14} height={30} rx={3} fill="#c62828" />
+        <Path d="M40 20 L64 14 L64 48 L40 42Z" fill="#fff3e0" />
+        <Path d="M46 19 L46 43 M52 17.5 L52 45 M58 16 L58 46.5" stroke="#d7ccc8" strokeWidth={2} />
+        {[22, 30, 38].map(y => <Circle key={y} cx={71} cy={y} r={2.2} fill="#263238" />)}
+        <Ellipse cx={52} cy={10} rx={26} ry={5} fill="#f2c14e" />
+        <Path d="M38 10 Q40 0 52 0 Q64 0 66 10Z" fill="#f7d774" />
+        <Rect x={38} y={7} width={28} height={4} fill="#d84315" />
+      </Svg>
+    );
+  }
+  if (themeId === 'halloween') {
+    return (
+      <Svg width={110} height={58} viewBox="0 0 110 58">
+        <Circle cx={94} cy={13} r={9} fill="#f2e3a1" />
+        <Circle cx={90} cy={10} r={8} fill="rgba(0,0,0,0.18)" />
+        <Path d="M12 48 L72 30" stroke="#8d6e63" strokeWidth={4} strokeLinecap="round" />
+        <Path d="M12 48 L2 40 M12 48 L0 48 M12 48 L4 56" stroke="#d7a94f" strokeWidth={3} strokeLinecap="round" />
+        <Path d="M44 34 Q52 24 62 30 L58 40 Q48 42 44 34Z" fill="#4a148c" />
+        <Circle cx={64} cy={24} r={6} fill="#f6c79b" />
+        <Polygon points="56,20 72,20 62,4" fill="#311b52" />
+        <Ellipse cx={64} cy={20} rx={11} ry={3} fill="#311b52" />
+        <Path d="M56 34 L74 29" stroke="#4a148c" strokeWidth={5} strokeLinecap="round" />
+        <Ellipse cx={34} cy={40} rx={7} ry={5} fill="#263238" />
+        <Circle cx={41} cy={36} r={4} fill="#263238" />
+        <Polygon points="38,33 39,29 41,33" fill="#263238" />
+        <Polygon points="42,33 44,29 45,34" fill="#263238" />
+        <Path d="M28 42 Q20 46 22 52" stroke="#263238" strokeWidth={3} fill="none" strokeLinecap="round" />
+      </Svg>
+    );
+  }
+  return null;
+}
+
+function PulledBanner({ greeting, themeId, pal }: { greeting: string; themeId: string; pal: Palette }) {
   const { width } = useWindowDimensions();
-  const x = useRef(new Animated.Value(-width)).current;
+  const ROW_W = 352;
+  const centerX = Math.max((width - 32 - ROW_W) / 2, 0);
+  const x = useRef(new Animated.Value(-ROW_W - 24)).current;
+  const bob = useRef(new Animated.Value(0)).current;
   const [reduced, setReduced] = useState(false);
   useEffect(() => { AccessibilityInfo.isReduceMotionEnabled().then(setReduced); }, []);
   useEffect(() => {
-    if (!greeting || reduced) { x.setValue(0); return; }
+    if (!greeting) return;
+    if (reduced) { x.setValue(centerX); bob.setValue(0); return; }
     let alive = true;
+    const bobLoop = Animated.loop(Animated.sequence([
+      Animated.timing(bob, { toValue: -2.5, duration: 850, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+      Animated.timing(bob, { toValue: 0, duration: 850, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+    ]));
+    bobLoop.start();
     const loop = () => {
       if (!alive) return;
-      x.setValue(-width * 0.85);
+      x.setValue(-ROW_W - 24);
       Animated.sequence([
-        Animated.timing(x, { toValue: 0, duration: 2600, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
+        Animated.timing(x, { toValue: centerX, duration: 2600, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
         Animated.delay(3000),
-        Animated.timing(x, { toValue: width * 0.95, duration: 2200, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
+        Animated.timing(x, { toValue: width, duration: 2200, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
         Animated.delay(900),
-      ]).start(({ finished }) => { if (finished) loop(); });
+      ]).start(({ finished }) => { if (finished && alive) loop(); });
     };
     loop();
-    return () => { alive = false; x.stopAnimation(); };
-  }, [greeting, reduced, width, x]);
+    return () => { alive = false; x.stopAnimation(); bobLoop.stop(); };
+  }, [greeting, reduced, width, centerX, x, bob]);
   if (!greeting) return null;
   return (
     <View style={styles.bannerWrap} pointerEvents="none">
-      <Animated.View style={[styles.bannerRow, { transform: [{ translateX: x }] }]}>
-        <Text style={styles.attraction}>{attraction}</Text>
-        <Text style={{ color: pal.muted, fontSize: 13 }}>〰〰</Text>
+      <Animated.View style={[styles.bannerRow, { width: ROW_W, transform: [{ translateX: x }, { translateY: bob }] }]}>
         <View style={[styles.bannerFabric, { backgroundColor: pal.banner, borderColor: pal.accent }]}>
-          <Text style={[styles.bannerText, { color: pal.bannerText }]}>{greeting}</Text>
+          <View style={[styles.bannerStitch, { borderColor: pal.accent }]}>
+            <Text numberOfLines={1} style={[styles.bannerText, { color: pal.bannerText }]}>{greeting}</Text>
+          </View>
         </View>
+        <Svg width={34} height={44} viewBox="0 0 34 44" style={{ marginHorizontal: -2 }}>
+          <Line x1={0} y1={8} x2={34} y2={20} stroke={pal.muted} strokeWidth={1.8} />
+          <Line x1={0} y1={36} x2={34} y2={24} stroke={pal.muted} strokeWidth={1.8} />
+        </Svg>
+        <AttractionScene themeId={themeId} />
       </Animated.View>
     </View>
   );
@@ -284,7 +452,7 @@ export default function App() {
         </Pressable>
       </View>
 
-      <PulledBanner greeting={theme.greeting} attraction={theme.attraction} pal={pal} />
+      <PulledBanner greeting={theme.greeting} themeId={theme.id} pal={pal} />
 
       <View style={styles.circlesRow}>
         {circles.map(c => {
@@ -303,20 +471,12 @@ export default function App() {
         })}
       </View>
 
-      <Panel open={panel === 'escala'} pal={pal}>
-        <EscalaPanel pal={pal} data={data} update={update} />
-      </Panel>
-      <Panel open={panel === 'extras'} pal={pal}>
-        <ExtrasPanel pal={pal} data={data} update={update} selected={selected} />
-      </Panel>
-      <Panel open={panel === 'resumo'} pal={pal}>
-        <ResumoPanel pal={pal} data={data} viewY={viewY} viewM={viewM} stats={monthStats} />
-      </Panel>
-      <Panel open={panel === 'horas'} pal={pal}>
-        <HorasPanel pal={pal} data={data} update={update} stats={monthStats} viewY={viewY} viewM={viewM} />
-      </Panel>
-      <Panel open={panel === 'clima'} pal={pal}>
-        <ClimaPanel pal={pal} data={data} update={update} forecast={forecast} wxError={wxError} />
+      <Panel open={panel !== null} pal={pal}>
+        {panel === 'escala' && <EscalaPanel pal={pal} data={data} update={update} />}
+        {panel === 'extras' && <ExtrasPanel pal={pal} data={data} update={update} selected={selected} />}
+        {panel === 'resumo' && <ResumoPanel pal={pal} data={data} viewY={viewY} viewM={viewM} stats={monthStats} />}
+        {panel === 'horas' && <HorasPanel pal={pal} data={data} update={update} stats={monthStats} viewY={viewY} viewM={viewM} />}
+        {panel === 'clima' && <ClimaPanel pal={pal} data={data} update={update} forecast={forecast} wxError={wxError} />}
       </Panel>
 
       <View style={styles.monthHeader}>
@@ -370,8 +530,8 @@ export default function App() {
                 style={[styles.cell, {
                   backgroundColor: bg,
                   opacity: inMonth ? 1 : 0.32,
-                  borderWidth: holiday && kind === 'off' ? 2 : isToday ? 2 : 0,
-                  borderColor: holiday && kind === 'off' ? pal.holiday : pal.accent,
+                  borderWidth: holiday && kind === 'off' ? 2 : 0,
+                  borderColor: pal.holiday,
                   borderStyle: holiday && kind === 'off' ? 'dashed' : 'solid',
                 }]}>
                 {isSel && (
@@ -380,8 +540,10 @@ export default function App() {
                     transform: [{ scale: halo.interpolate({ inputRange: [0, 1], outputRange: [0.7, 1.25] }) }],
                   }]} />
                 )}
-                {isSel && <View pointerEvents="none" style={styles.selRing} />}
+                {isSel && <View pointerEvents="none" style={[styles.selRing, { borderColor: pal.text }]} />}
+                {isSel && <View pointerEvents="none" style={styles.selRingInner} />}
                 <Text style={{ color: fg, fontWeight: '800', fontSize: 15 }}>{date.getDate()}</Text>
+                {isToday && <View style={[styles.todayDot, { backgroundColor: fg }]} />}
                 {isExtra && (
                   <View style={styles.extraBadge}><Text style={styles.extraBadgeText}>EXTRA</Text></View>
                 )}
@@ -802,7 +964,7 @@ function LoginScreen({ pal, accounts, onDone }: any) {
       <Text style={{ color: pal.muted, textAlign: 'center', marginBottom: 8 }}>
         Seu calendário de escala de trabalho, salvo neste aparelho.
       </Text>
-      <PulledBanner greeting={theme.greeting} attraction={theme.attraction} pal={pal} />
+      <PulledBanner greeting={theme.greeting} themeId={theme.id} pal={pal} />
       <View style={[styles.panel, { backgroundColor: pal.surface, borderColor: pal.border }]}>
         <Text style={[styles.panelTitle, { color: pal.text }]}>
           {mode === 'login' ? 'Entrar' : 'Criar conta'}
@@ -1026,14 +1188,18 @@ const styles = StyleSheet.create({
   title: { fontSize: 26, fontWeight: '800' },
   headerRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 6 },
   gear: { width: 44, height: 44, borderRadius: 14, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  bannerWrap: { height: 46, justifyContent: 'center', overflow: 'hidden', marginVertical: 4 },
-  bannerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  bannerWrap: { height: 66, justifyContent: 'center', overflow: 'hidden', marginVertical: 2 },
+  bannerRow: { position: 'absolute', left: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   attraction: { fontSize: 26 },
-  bannerFabric: { borderWidth: 1.5, borderStyle: 'dashed', borderRadius: 10, paddingHorizontal: 16, paddingVertical: 6 },
+  bannerFabric: {
+    borderWidth: 1.5, borderRadius: 10, padding: 3, transform: [{ rotate: '-1deg' }],
+    shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 4, shadowOffset: { width: 0, height: 2 }, elevation: 3,
+  },
+  bannerStitch: { borderWidth: 1.2, borderStyle: 'dashed', borderRadius: 7, paddingHorizontal: 14, paddingVertical: 6 },
   bannerText: { fontSize: 18, fontWeight: '800' },
   circlesRow: { flexDirection: 'row', gap: 8, marginVertical: 10 },
   circle: {
-    flex: 1, aspectRatio: 0.92, borderRadius: 999, borderWidth: 1,
+    flex: 1, height: 74, borderRadius: 999, borderWidth: 1,
     alignItems: 'center', justifyContent: 'center', paddingHorizontal: 2,
   },
   panel: { borderWidth: 1, borderRadius: 18, padding: 16, marginBottom: 12 },
@@ -1061,8 +1227,8 @@ const styles = StyleSheet.create({
   weekday: { flex: 1, textAlign: 'center', fontWeight: '700', fontSize: 12, paddingVertical: 6 },
   grid: { flexDirection: 'row', flexWrap: 'wrap' },
   cell: {
-    width: '14.2857%', aspectRatio: 0.82, borderRadius: 12,
-    alignItems: 'center', justifyContent: 'center', marginBottom: 4,
+    width: '13.7%', aspectRatio: 0.85, borderRadius: 12,
+    alignItems: 'center', justifyContent: 'center', marginBottom: 5, marginHorizontal: '0.29%',
     borderWidth: 2, borderColor: 'transparent',
   },
   halo: {
@@ -1070,9 +1236,13 @@ const styles = StyleSheet.create({
     borderWidth: 4, borderColor: '#f2b705',
   },
   selRing: {
-    position: 'absolute', width: '100%', height: '100%', borderRadius: 12,
-    borderWidth: 2.5, borderColor: '#f2b705',
+    position: 'absolute', width: '100%', height: '100%', borderRadius: 12, borderWidth: 2.5,
   },
+  selRingInner: {
+    position: 'absolute', top: 3, left: 3, right: 3, bottom: 3, borderRadius: 9,
+    borderWidth: 2, borderColor: '#f2b705',
+  },
+  todayDot: { width: 5, height: 5, borderRadius: 3, marginTop: 1 },
   extraBadge: { backgroundColor: 'rgba(0,0,0,0.35)', borderRadius: 4, paddingHorizontal: 3 },
   extraBadgeText: { color: '#fff', fontSize: 7, fontWeight: '800' },
   menuItem: {
