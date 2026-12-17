@@ -20,6 +20,7 @@ import {
 } from './src/lib';
 import { syncReminders } from './src/notifications';
 import { AnimatedBackground, LetterGreeting } from './src/scenery';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 type Screen = 'login' | 'calendar' | 'settings' | 'profile' | 'theme' | 'notif';
 type PanelId = 'escala' | 'extras' | 'resumo' | 'horas' | 'clima' | null;
@@ -150,6 +151,244 @@ function AnimatedChip({ label, active, pal, onPress, capitalize }: any) {
   );
 }
 
+
+/* ---------- virada de página (mês) ----------
+   Folha flexível em faixas verticais: a borda livre levanta e rola
+   primeiro, a dobra viaja pela página e a lombada (esquerda) é a última
+   a se mover — igual à prévia v2 aprovada. Cada faixa projeta só com
+   compressão (|cos| <= 1), então os números nunca ampliam. Quando a
+   faixa passa de 90° mostra o verso creme em branco, sem texto espelhado. */
+const TURN_STRIPS = 14;
+const TURN_SAMPLES = 21;
+const TURN_T = Array.from({ length: TURN_SAMPLES }, (_, j) => j / (TURN_SAMPLES - 1));
+
+function thetaAt(u: number, t: number) {
+  const a = 1.0 - 1.75 * t; // frente da dobra: da borda livre até a lombada
+  const x = Math.min(1, Math.max(0, (u - a) / 0.6));
+  return Math.PI * x * x * (3 - 2 * x); // smoothstep: curva macia
+}
+function projX(u: number, t: number) {
+  // posição horizontal projetada do ponto u da folha (integral de cos)
+  const n = 24;
+  let sum = 0;
+  for (let k = 0; k < n; k++) sum += Math.cos(thetaAt(((k + 0.5) / n) * u, t));
+  return (sum * u) / n;
+}
+interface StripFrame {
+  tx: number[]; scaleX: number[]; ty: number[]; scaleY: number[];
+  shade: number[]; front: number[]; back: number[];
+}
+function buildStripFrames(reverse: boolean): StripFrame[] {
+  return Array.from({ length: TURN_STRIPS }, (_, i) => {
+    const f: StripFrame = { tx: [], scaleX: [], ty: [], scaleY: [], shade: [], front: [], back: [] };
+    for (const tt of TURN_T) {
+      const t = reverse ? 1 - tt : tt;
+      const u0 = i / TURN_STRIPS, u1 = (i + 1) / TURN_STRIPS, uc = (i + 0.5) / TURN_STRIPS;
+      const x0 = projX(u0, t), x1 = projX(u1, t);
+      const sx = (x1 - x0) * TURN_STRIPS;
+      const th = thetaAt(uc, t);
+      const sin = Math.sin(th), cos = Math.cos(th);
+      f.tx.push(x0 - 1 / (2 * TURN_STRIPS) + sx / (2 * TURN_STRIPS)); // fração da largura
+      f.scaleX.push(sx);
+      f.ty.push(-6 * sin);
+      f.scaleY.push(1 - 0.02 * sin);
+      f.shade.push(0.26 * sin);
+      f.front.push(cos > 0.02 ? 1 : 0);
+      f.back.push(cos < -0.02 ? 1 : 0);
+    }
+    return f;
+  });
+}
+const STRIP_FRAMES_NEXT = buildStripFrames(false);
+const STRIP_FRAMES_PREV = buildStripFrames(true);
+function shadowFrames(reverse: boolean) {
+  const x: number[] = [], o: number[] = [];
+  for (const tt of TURN_T) {
+    const t = reverse ? 1 - tt : tt;
+    const a = 1.0 - 1.75 * t;
+    const uf = Math.min(1, Math.max(0, a + 0.3));
+    x.push(projX(uf, t));
+    o.push(0.45 * Math.sin(Math.PI * tt));
+  }
+  return { x, o };
+}
+const SHADOW_NEXT = shadowFrames(false);
+const SHADOW_PREV = shadowFrames(true);
+
+const monthCells = (y: number, m: number) => {
+  const first = new Date(y, m, 1);
+  const start = addDays(first, -first.getDay()); // domingo
+  return Array.from({ length: 42 }, (_, i) => addDays(start, i));
+};
+const monthTitleOf = (y: number, m: number) =>
+  `${MONTHS[m][0].toUpperCase() + MONTHS[m].slice(1)} de ${y}`;
+
+function CellContent({ date, inMonth, pal, data, wx, isSel, halo }: any) {
+  const dateIso = iso(date);
+  const kind = dayKind(date, data);
+  const holiday = holidayName(date);
+  const isExtra = data.extras.includes(dateIso);
+  const isToday = dateIso === iso(new Date());
+  let bg = pal.before, fg = pal.beforeText;
+  if (kind === 'work') { bg = pal.work; fg = pal.workText; }
+  if (kind === 'off') { bg = pal.off; fg = pal.offText; }
+  if (holiday && kind === 'work') { bg = pal.holidayWork; fg = '#fff'; }
+  if (holiday && kind !== 'work') { bg = pal.holidayOffBg; fg = pal.holiday; }
+  if (isExtra && !holiday) { bg = pal.extra; fg = pal.extraText; }
+  return (
+    <View style={[styles.cellInner, {
+      backgroundColor: bg,
+      opacity: inMonth ? 1 : 0.32,
+      borderWidth: holiday && kind !== 'work' ? 2 : kind === 'before' && !isExtra ? 1.5 : 0,
+      borderColor: holiday && kind !== 'work' ? pal.holiday : pal.beforeText,
+      borderStyle: (holiday && kind !== 'work') || kind === 'before' ? 'dashed' : 'solid',
+    }]}>
+      {isSel && halo && (
+        <Animated.View pointerEvents="none" style={[styles.halo, {
+          opacity: halo.interpolate({ inputRange: [0, 0.4, 1], outputRange: [0, 0.85, 0.35] }),
+          transform: [{ scale: halo.interpolate({ inputRange: [0, 1], outputRange: [0.7, 1.25] }) }],
+        }]} />
+      )}
+      {isSel && <View pointerEvents="none" style={[styles.selRing, { borderColor: pal.text }]} />}
+      {isSel && <View pointerEvents="none" style={styles.selRingInner} />}
+      <Text style={{ color: fg, fontWeight: '800', fontSize: 15 }}>{date.getDate()}</Text>
+      {isToday && <View style={[styles.todayDot, { backgroundColor: fg }]} />}
+      {isExtra && (
+        <View style={styles.extraBadge}><Text style={styles.extraBadgeText}>EXTRA</Text></View>
+      )}
+      {wx && inMonth ? (
+        <Text style={{ color: fg, fontSize: 9 }}>{weatherLabel(wx.code)[0]} {wx.tmax}°</Text>
+      ) : null}
+    </View>
+  );
+}
+
+/** Página de um mês: título + dias da semana + grade de 42 células. */
+function MonthPage({ y, m, pal, data, wxByDate, selected, halo, onSelectDay }: any) {
+  const cells = useMemo(() => monthCells(y, m), [y, m]);
+  return (
+    <View>
+      <View style={styles.pageTitleRow}>
+        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}
+          style={[styles.monthTitle, { color: pal.text }]}>{monthTitleOf(y, m)}</Text>
+      </View>
+      <View style={styles.weekRow}>
+        {WEEKDAYS.map(d => (
+          <Text key={d} style={[styles.weekday, { color: pal.muted }]}>{d}</Text>
+        ))}
+      </View>
+      {[0, 1, 2, 3, 4, 5].map(row => (
+        <View key={row} style={[styles.gridRow, row < 5 && { marginBottom: 5 }]}>
+          {cells.slice(row * 7, row * 7 + 7).map(date => {
+            const dateIso = iso(date);
+            const content = (
+              <CellContent date={date} inMonth={date.getMonth() === m} pal={pal} data={data}
+                wx={wxByDate.get(dateIso)} isSel={selected === dateIso}
+                halo={selected === dateIso ? halo : null} />
+            );
+            return onSelectDay ? (
+              <Pressable key={dateIso} onPress={() => onSelectDay(dateIso)} style={styles.cellWrap}>
+                {content}
+              </Pressable>
+            ) : (
+              <View key={dateIso} style={styles.cellWrap}>{content}</View>
+            );
+          })}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/** Folha virando por cima da página de baixo (faixas verticais). */
+function TurnOverlay({ turn, pageW, pal, data, wxByDate, selected, progress }: any) {
+  const frames = turn.dir > 0 ? STRIP_FRAMES_NEXT : STRIP_FRAMES_PREV;
+  const shadow = turn.dir > 0 ? SHADOW_NEXT : SHADOW_PREV;
+  const y = turn.dir > 0 ? turn.fromY : turn.toY;
+  const m = turn.dir > 0 ? turn.fromM : turn.toM;
+  const cells = useMemo(() => monthCells(y, m), [y, m]);
+  if (!pageW) return null;
+  const stripW = pageW / TURN_STRIPS;
+  const innerW = pageW - 16;
+  const colW = innerW / 7;
+  const cellW = colW - 4;
+  const cellH = cellW / 0.85;
+  const interp = (out: number[]) => progress.interpolate({ inputRange: TURN_T, outputRange: out });
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      {/* sombra macia da dobra sobre a página de baixo */}
+      <Animated.View style={[styles.foldShadow, {
+        opacity: interp(shadow.o),
+        transform: [{ translateX: interp(shadow.x.map(v => v * pageW - 35)) }],
+      }]}>
+        <Svg width="100%" height="100%" preserveAspectRatio="none" viewBox="0 0 70 100">
+          <Defs>
+            <LinearGradient id="foldShade" x1="0" y1="0" x2="1" y2="0">
+              <Stop offset="0" stopColor="#000" stopOpacity="0" />
+              <Stop offset="0.5" stopColor="#000" stopOpacity="0.55" />
+              <Stop offset="1" stopColor="#000" stopOpacity="0" />
+            </LinearGradient>
+          </Defs>
+          <Rect x="0" y="0" width="70" height="100" fill="url(#foldShade)" />
+        </Svg>
+      </Animated.View>
+      {frames.map((f, i) => {
+        const col = Math.floor(i / 2);
+        const sliceLeft = 8 - i * stripW;
+        return (
+          <Animated.View key={i} style={{
+            position: 'absolute', left: 0, top: 0, bottom: 0, width: stripW,
+            transform: [
+              { translateX: interp(f.tx.map(v => v * pageW)) },
+              { translateY: interp(f.ty) },
+              { scaleX: interp(f.scaleX) },
+              { scaleY: interp(f.scaleY) },
+            ],
+          }}>
+            {/* verso creme em branco */}
+            <Animated.View style={[StyleSheet.absoluteFill, {
+              backgroundColor: pal.banner, opacity: interp(f.back),
+            }]} />
+            {/* frente da folha (fatia da página) */}
+            <Animated.View style={[StyleSheet.absoluteFill, {
+              backgroundColor: pal.surface, opacity: interp(f.front), overflow: 'hidden',
+            }]}>
+              <View style={[styles.pageTitleRow, { width: innerW, marginLeft: sliceLeft }]}>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}
+                  style={[styles.monthTitle, { color: pal.text }]}>{monthTitleOf(y, m)}</Text>
+              </View>
+              <View style={[styles.weekRow, { width: innerW, marginLeft: sliceLeft }]}>
+                {WEEKDAYS.map(d => (
+                  <Text key={d} style={[styles.weekday, { color: pal.muted }]}>{d}</Text>
+                ))}
+              </View>
+              {[0, 1, 2, 3, 4, 5].map(row => {
+                const date = cells[row * 7 + col];
+                const dateIso = iso(date);
+                return (
+                  <View key={row} style={{
+                    position: 'absolute',
+                    left: sliceLeft + col * colW + 2,
+                    top: 4 + 46 + 28 + row * (cellH + 5),
+                    width: cellW, height: cellH,
+                  }}>
+                    <CellContent date={date} inMonth={date.getMonth() === m} pal={pal} data={data}
+                      wx={wxByDate.get(dateIso)} isSel={selected === dateIso} halo={null} />
+                  </View>
+                );
+              })}
+            </Animated.View>
+            {/* sombreamento da curvatura */}
+            <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, {
+              backgroundColor: '#000', opacity: interp(f.shade),
+            }]} />
+          </Animated.View>
+        );
+      })}
+    </View>
+  );
+}
+
 /* ---------- app ---------- */
 
 export default function App() {
@@ -165,6 +404,13 @@ export default function App() {
   const [selected, setSelected] = useState<string>(() => iso(new Date()));
   const todayRef = useRef(iso(new Date()));
   const monthAnim = useRef(new Animated.Value(0)).current;
+  const monthFade = useRef(new Animated.Value(1)).current;
+  const turnProgress = useRef(new Animated.Value(0)).current;
+  const [turn, setTurn] = useState<null | { dir: number; fromY: number; fromM: number; toY: number; toM: number; key: number }>(null);
+  const [pageW, setPageW] = useState(0);
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const pendingRef = useRef<null | { y: number; m: number; selectToday: boolean }>(null);
+  const midTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scaleFade = useRef(new Animated.Value(1)).current;
   const prevScale = useRef<string | null>(null);
   const halo = useRef(new Animated.Value(1)).current;
@@ -175,6 +421,12 @@ export default function App() {
   const theme = resolveTheme(data.themeChoice);
   const dark = account ? (data.dark ?? systemDark) : loginDark;
   const pal = dark ? theme.dark : theme.light;
+
+  useEffect(() => {
+    AccessibilityInfo.isReduceMotionEnabled().then(setReducedMotion).catch(() => {});
+    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', setReducedMotion);
+    return () => sub.remove();
+  }, []);
 
   useEffect(() => {
     (async () => {
@@ -252,23 +504,64 @@ export default function App() {
     return [y, m - 1];
   }, [data.openMonth]);
 
+  const pulseHalo = () => {
+    halo.setValue(0);
+    Animated.timing(halo, { toValue: 1, duration: 500, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+  };
+
+  const startTurn = (toY: number, toM: number, selectToday: boolean, fromY: number, fromM: number) => {
+    const dir = (toY * 12 + toM) > (fromY * 12 + fromM) ? 1 : -1;
+    update({ openMonth: `${toY}-${pad(toM + 1)}` });
+    if (reducedMotion || !pageW) {
+      // sem virada: deslize curto com fade
+      monthAnim.setValue(28 * dir);
+      monthFade.setValue(0.3);
+      Animated.parallel([
+        Animated.timing(monthAnim, { toValue: 0, duration: 350, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
+        Animated.timing(monthFade, { toValue: 1, duration: 350, useNativeDriver: true }),
+      ]).start();
+      if (selectToday) { setSelected(iso(new Date())); pulseHalo(); }
+      return;
+    }
+    setTurn({ dir, fromY, fromM, toY, toM, key: Date.now() });
+    turnProgress.setValue(0);
+    if (selectToday) {
+      // descrição do dia troca no meio da virada, sem fantasma
+      if (midTimer.current) clearTimeout(midTimer.current);
+      midTimer.current = setTimeout(() => { setSelected(iso(new Date())); pulseHalo(); }, 620);
+    }
+    Animated.timing(turnProgress, {
+      toValue: 1, duration: 1250,
+      easing: Easing.bezier(0.45, 0.02, 0.22, 1), // macio, pouso suave
+      useNativeDriver: true,
+    }).start(({ finished }) => {
+      if (!finished) return;
+      setTurn(null);
+      const p = pendingRef.current;
+      pendingRef.current = null;
+      if (p && (p.y !== toY || p.m !== toM)) startTurn(p.y, p.m, p.selectToday, toY, toM);
+      else if (p?.selectToday) { setSelected(iso(new Date())); pulseHalo(); }
+    });
+  };
+
   const goMonth = (delta: number) => {
-    const d = new Date(viewY, viewM + delta, 1);
-    monthAnim.setValue(delta > 0 ? 40 : -40);
-    Animated.timing(monthAnim, { toValue: 0, duration: 500, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
-    update({ openMonth: `${d.getFullYear()}-${pad(d.getMonth() + 1)}` });
+    // toques rápidos: acumula o destino final e vira direto para ele
+    const intended = pendingRef.current ?? (turn ? { y: turn.toY, m: turn.toM } : { y: viewY, m: viewM });
+    const d = new Date(intended.y, intended.m + delta, 1);
+    const target = { y: d.getFullYear(), m: d.getMonth() };
+    if (turn) {
+      pendingRef.current = { ...target, selectToday: pendingRef.current?.selectToday ?? false };
+    } else {
+      startTurn(target.y, target.m, false, viewY, viewM);
+    }
   };
   const goToday = () => {
     const now = new Date();
-    update({ openMonth: `${now.getFullYear()}-${pad(now.getMonth() + 1)}` });
-    setSelected(iso(now));
+    const ty = now.getFullYear(), tm = now.getMonth();
+    if (turn) { pendingRef.current = { y: ty, m: tm, selectToday: true }; return; }
+    if (ty === viewY && tm === viewM) { setSelected(iso(now)); pulseHalo(); return; }
+    startTurn(ty, tm, true, viewY, viewM);
   };
-
-  const cells = useMemo(() => {
-    const first = new Date(viewY, viewM, 1);
-    const start = addDays(first, -first.getDay()); // domingo
-    return Array.from({ length: 42 }, (_, i) => addDays(start, i));
-  }, [viewY, viewM]);
 
   const monthStats = useMemo(() => {
     let work = 0, off = 0, holidayWorked = 0, extras = 0;
@@ -285,8 +578,7 @@ export default function App() {
 
   const selectDay = (dateIso: string) => {
     setSelected(dateIso);
-    halo.setValue(0);
-    Animated.timing(halo, { toValue: 1, duration: 500, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+    pulseHalo();
   };
 
   if (!ready) {
@@ -396,71 +688,57 @@ export default function App() {
         {panel === 'clima' && <ClimaPanel pal={pal} data={data} update={update} forecast={forecast} wxError={wxError} />}
       </Panel>
 
-      <View style={styles.monthHeader}>
-        <Pressable onPress={() => goMonth(-1)} hitSlop={12} style={styles.arrow}>
-          <Text style={{ color: pal.primary, fontSize: 26, fontWeight: '700' }}>‹</Text>
-        </Pressable>
-        <View style={{ alignItems: 'center' }}>
-          <Text style={[styles.monthTitle, { color: pal.text }]}>
-            {MONTHS[viewM][0].toUpperCase() + MONTHS[viewM].slice(1)} de {viewY}
-          </Text>
-          <Pressable onPress={goToday}><Text style={{ color: pal.primary, fontWeight: '700', fontSize: 13 }}>Hoje</Text></Pressable>
+      <Animated.View
+        onLayout={e => {
+          const w = Math.round(e.nativeEvent.layout.width);
+          if (w > 0 && Math.abs(w - pageW) > 1) setPageW(w);
+        }}
+        style={[styles.pageCard, {
+          backgroundColor: pal.surface, borderColor: pal.border,
+          opacity: Animated.multiply(scaleFade, monthFade),
+          transform: [{ translateX: monthAnim }],
+        }]}>
+        <View pointerEvents={turn ? 'none' : 'auto'}>
+          <MonthPage
+            y={turn && turn.dir < 0 ? turn.fromY : viewY}
+            m={turn && turn.dir < 0 ? turn.fromM : viewM}
+            pal={pal} data={data} wxByDate={wxByDate} selected={selected}
+            halo={halo} onSelectDay={selectDay} />
         </View>
-        <Pressable onPress={() => goMonth(1)} hitSlop={12} style={styles.arrow}>
-          <Text style={{ color: pal.primary, fontSize: 26, fontWeight: '700' }}>›</Text>
-        </Pressable>
-      </View>
-
-      <Animated.View style={{ opacity: scaleFade, transform: [{ translateX: monthAnim }] }}>
-        <View style={styles.weekRow}>
-          {WEEKDAYS.map(d => (
-            <Text key={d} style={[styles.weekday, { color: pal.muted }]}>{d}</Text>
-          ))}
-        </View>
-        <View style={styles.grid}>
-          {cells.map(date => {
-            const dateIso = iso(date);
-            const inMonth = date.getMonth() === viewM;
-            const kind = dayKind(date, data);
-            const holiday = holidayName(date);
-            const isExtra = data.extras.includes(dateIso);
-            const wx = wxByDate.get(dateIso);
-            const isSel = selected === dateIso;
-            const isToday = dateIso === iso(new Date());
-            let bg = pal.before, fg = pal.beforeText;
-            if (kind === 'work') { bg = pal.work; fg = pal.workText; }
-            if (kind === 'off') { bg = pal.off; fg = pal.offText; }
-            if (holiday && kind === 'work') { bg = pal.holidayWork; fg = '#fff'; }
-            if (holiday && kind !== 'work') { bg = pal.holidayOffBg; fg = pal.holiday; }
-            if (isExtra && !holiday) { bg = pal.extra; fg = pal.extraText; }
-            return (
-              <Pressable key={dateIso} onPress={() => selectDay(dateIso)}
-                style={[styles.cell, {
-                  backgroundColor: bg,
-                  opacity: inMonth ? 1 : 0.32,
-                  borderWidth: holiday && kind !== 'work' ? 2 : kind === 'before' && !isExtra ? 1.5 : 0,
-                  borderColor: holiday && kind !== 'work' ? pal.holiday : pal.beforeText,
-                  borderStyle: (holiday && kind !== 'work') || kind === 'before' ? 'dashed' : 'solid',
-                }]}>
-                {isSel && (
-                  <Animated.View pointerEvents="none" style={[styles.halo, {
-                    opacity: halo.interpolate({ inputRange: [0, 0.4, 1], outputRange: [0, 0.85, 0.35] }),
-                    transform: [{ scale: halo.interpolate({ inputRange: [0, 1], outputRange: [0.7, 1.25] }) }],
-                  }]} />
-                )}
-                {isSel && <View pointerEvents="none" style={[styles.selRing, { borderColor: pal.text }]} />}
-                {isSel && <View pointerEvents="none" style={styles.selRingInner} />}
-                <Text style={{ color: fg, fontWeight: '800', fontSize: 15 }}>{date.getDate()}</Text>
-                {isToday && <View style={[styles.todayDot, { backgroundColor: fg }]} />}
-                {isExtra && (
-                  <View style={styles.extraBadge}><Text style={styles.extraBadgeText}>EXTRA</Text></View>
-                )}
-                {wx && inMonth ? (
-                  <Text style={{ color: fg, fontSize: 9 }}>{weatherLabel(wx.code)[0]} {wx.tmax}°</Text>
-                ) : null}
-              </Pressable>
-            );
-          })}
+        {turn && (
+          <TurnOverlay key={turn.key} turn={turn} pageW={pageW} pal={pal} data={data}
+            wxByDate={wxByDate} selected={selected} progress={turnProgress} />
+        )}
+        {/* controles por cima da página: setas e botão Hoje */}
+        <View style={styles.pageControls} pointerEvents="box-none">
+          <Pressable onPress={() => goMonth(-1)} hitSlop={8} accessibilityRole="button"
+            accessibilityLabel="Mês anterior"
+            style={({ pressed }) => [styles.arrowBtn, {
+              backgroundColor: pal.surfaceAlt, borderColor: pal.border, opacity: pressed ? 0.7 : 1,
+            }]}>
+            <Text style={{ color: pal.primary, fontSize: 24, fontWeight: '700', lineHeight: 26 }}>‹</Text>
+          </Pressable>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Pressable onPress={goToday} hitSlop={6} accessibilityRole="button"
+              accessibilityLabel="Ir para hoje"
+              style={({ pressed }) => [styles.hojeBtn, {
+                backgroundColor: pal.primary, borderColor: pal.accent,
+                shadowColor: pal.primary,
+                opacity: pressed ? 0.88 : 1,
+                transform: [{ scale: pressed ? 0.96 : 1 }, { translateY: pressed ? 1 : 0 }],
+                elevation: pressed ? 1 : 4,
+              }]}>
+              <Text style={{ fontSize: 13 }}>📅</Text>
+              <Text style={{ color: pal.onPrimary, fontWeight: '800', fontSize: 14 }}>Hoje</Text>
+            </Pressable>
+            <Pressable onPress={() => goMonth(1)} hitSlop={8} accessibilityRole="button"
+              accessibilityLabel="Próximo mês"
+              style={({ pressed }) => [styles.arrowBtn, {
+                backgroundColor: pal.surfaceAlt, borderColor: pal.border, opacity: pressed ? 0.7 : 1,
+              }]}>
+              <Text style={{ color: pal.primary, fontSize: 24, fontWeight: '700', lineHeight: 26 }}>›</Text>
+            </Pressable>
+          </View>
         </View>
       </Animated.View>
 
@@ -1153,19 +1431,41 @@ const styles = StyleSheet.create({
   statRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 5 },
   topic: { borderLeftWidth: 4, borderRadius: 12, padding: 12, marginBottom: 10 },
   topicTitle: { fontWeight: '800', marginBottom: 4 },
-  monthHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 6 },
-  monthTitle: { fontSize: 21, fontWeight: '800' },
-  arrow: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+  monthTitle: { fontSize: 20, fontWeight: '800', textAlign: 'center' },
+  pageCard: {
+    borderWidth: 1, borderRadius: 20, paddingHorizontal: 8, paddingTop: 4,
+    paddingBottom: 8, marginTop: 6, overflow: 'hidden',
+  },
+  pageTitleRow: {
+    height: 46, alignItems: 'center', justifyContent: 'center',
+    paddingLeft: 52, paddingRight: 140,
+  },
+  pageControls: {
+    position: 'absolute', top: 7, left: 6, right: 6, height: 40,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', zIndex: 20,
+  },
+  arrowBtn: {
+    width: 40, height: 40, borderRadius: 20, borderWidth: 1,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  hojeBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 5,
+    borderWidth: 2, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 8,
+    shadowOpacity: 0.35, shadowRadius: 5, shadowOffset: { width: 0, height: 2 }, elevation: 4,
+  },
+  foldShadow: {
+    position: 'absolute', top: 0, bottom: 0, left: 0, width: 70,
+  },
   legendDetailRow: { flexDirection: 'row', gap: 10, alignItems: 'stretch', marginTop: 14 },
   legendCard: { width: '37%', marginBottom: 0, padding: 12 },
   detailCard: { flex: 1, marginBottom: 0, padding: 12 },
-  weekRow: { flexDirection: 'row' },
-  weekday: { flex: 1, textAlign: 'center', fontWeight: '700', fontSize: 12, paddingVertical: 6 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap' },
-  cell: {
-    width: '13.7%', aspectRatio: 0.85, borderRadius: 12,
-    alignItems: 'center', justifyContent: 'center', marginBottom: 5, marginHorizontal: '0.29%',
-    borderWidth: 2, borderColor: 'transparent',
+  weekRow: { flexDirection: 'row', height: 28, alignItems: 'center' },
+  weekday: { flex: 1, textAlign: 'center', fontWeight: '700', fontSize: 12 },
+  gridRow: { flexDirection: 'row' },
+  cellWrap: { flex: 1, paddingHorizontal: 2 },
+  cellInner: {
+    aspectRatio: 0.85, borderRadius: 12,
+    alignItems: 'center', justifyContent: 'center',
   },
   halo: {
     position: 'absolute', width: '92%', height: '92%', borderRadius: 14,
