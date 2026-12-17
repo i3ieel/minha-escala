@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo, ActivityIndicator, Alert, Animated, Easing, Modal,
-  AppState, FlatList, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View,
+  AppState, FlatList, Image, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View,
   useColorScheme, useWindowDimensions,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -13,14 +13,18 @@ import * as FileSystem from 'expo-file-system/legacy';
 import {
   Account, City, DayWeather, MONTHS, Palette, SCALES, STATES, THEMES, ThemeChoice,
   UserData, WEEKDAYS, addDays, autoTheme, citiesOfUf, dayKind, defaultData,
-  fetchForecast, fmtBR, fmtDateLong, fmtHours, geocodeCity, hashPassword,
-  holidayName, iso, loadAccounts, loadLastDark, loadSession, newSalt, pad,
+  fetchForecast, fmtBR, fmtDateLong, fmtHours, geocodeCity,
+  holidayName, iso, loadAccounts, loadLastDark, loadSession, pad,
   parseISO, resolveTheme, reverseCity, saveAccounts, saveLastDark, saveSession,
   scaleById, shiftMinutes, themeById, toMin, weatherLabel,
 } from './src/lib';
 import { syncReminders } from './src/notifications';
+import {
+  createEmail, deleteAuthUser, deleteCloudData, friendlyAuthError, loadCloudData,
+  resetPassword, saveCloudData, signInEmail, signInWithGoogle, signOutAll, watchAuth,
+} from './src/firebase';
 import { AnimatedBackground, LetterGreeting } from './src/scenery';
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 
 type Screen = 'login' | 'calendar' | 'settings' | 'profile' | 'theme' | 'notif';
 type PanelId = 'escala' | 'extras' | 'resumo' | 'horas' | 'clima' | null;
@@ -329,6 +333,9 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>('login');
   const [panel, setPanel] = useState<PanelId>(null);
   const [loginDark, setLoginDark] = useState(false);
+  const [cloudStatus, setCloudStatus] = useState<'idle' | 'saving' | 'saved' | 'offline' | 'denied'>('idle');
+  const cloudTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const accountRef = useRef<Account | null>(null);
   const [forecast, setForecast] = useState<DayWeather[]>([]);
   const [wxError, setWxError] = useState('');
   const [selected, setSelected] = useState<string>(() => iso(new Date()));
@@ -358,15 +365,76 @@ export default function App() {
     return () => sub.remove();
   }, []);
 
+  // Login oficial: a sessão do Firebase fica lembrada no aparelho.
+  // Ao entrar, baixa os dados da nuvem; na primeira vez, migra os dados
+  // da conta local antiga (mesmo e-mail ou última sessão) para a nuvem.
   useEffect(() => {
+    let alive = true;
     (async () => {
       const [list, sessionId, lastDark] = await Promise.all([loadAccounts(), loadSession(), loadLastDark()]);
+      if (!alive) return;
       setAccounts(list);
       setLoginDark(lastDark);
-      const found = list.find(a => a.id === sessionId);
-      if (found) { setAccount(found); setScreen('calendar'); }
-      setReady(true);
+      const unsub = watchAuth(async user => {
+        if (!alive) return;
+        if (!user) {
+          accountRef.current = null;
+          setAccount(null); setScreen('login'); setReady(true);
+          return;
+        }
+        const localList = await loadAccounts();
+        const cached = localList.find(a => a.id === user.uid);
+        const legacy = localList.find(a => a.email === (user.email ?? '').toLowerCase())
+          ?? localList.find(a => a.id === sessionId);
+        let data: UserData | null = null;
+        let status: typeof cloudStatus = 'saved';
+        try {
+          const cloud = await loadCloudData(user.uid);
+          if (cloud) data = cloud.data;
+        } catch (e: any) {
+          status = String(e?.code ?? '').includes('permission-denied') ? 'denied' : 'offline';
+        }
+        if (!data) {
+          data = cached?.data ?? legacy?.data ?? defaultData();
+          if (status !== 'denied') {
+            try {
+              await saveCloudData(user.uid, data, { name: user.displayName ?? legacy?.name ?? '', email: user.email ?? '' });
+              status = 'saved';
+            } catch (e: any) {
+              status = String(e?.code ?? '').includes('permission-denied') ? 'denied' : 'offline';
+            }
+          }
+        }
+        const acc: Account = {
+          id: user.uid,
+          name: user.displayName ?? legacy?.name ?? (user.email ?? '').split('@')[0],
+          email: user.email ?? '',
+          salt: '', passHash: '',
+          createdAt: user.metadata.creationTime ?? new Date().toISOString(),
+          data: { ...defaultData(), ...data },
+          savedAt: new Date().toISOString(),
+          photoURL: user.photoURL,
+          provider: user.providerData[0]?.providerId ?? 'password',
+        };
+        accountRef.current = acc;
+        setAccount(acc);
+        setCloudStatus(status);
+        setAccounts(prev => {
+          const next = prev.some(a => a.id === acc.id)
+            ? prev.map(a => (a.id === acc.id ? acc : a)) : [...prev, acc];
+          saveAccounts(next);
+          return next;
+        });
+        saveSession(acc.id);
+        todayRef.current = iso(new Date()); setSelected(todayRef.current);
+        setScreen('calendar');
+        setReady(true);
+        syncReminders(acc.data);
+      });
+      return () => { unsub(); };
     })();
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const persist = useCallback(async (acc: Account) => {
@@ -380,6 +448,20 @@ export default function App() {
       return next;
     });
     if (stamped.data.dark != null) saveLastDark(stamped.data.dark);
+    accountRef.current = stamped;
+    // salva na nuvem (junta edições seguidas numa gravação só)
+    if (cloudTimer.current) clearTimeout(cloudTimer.current);
+    setCloudStatus('saving');
+    cloudTimer.current = setTimeout(async () => {
+      const cur = accountRef.current;
+      if (!cur) return;
+      try {
+        await saveCloudData(cur.id, cur.data, { name: cur.name, email: cur.email });
+        setCloudStatus('saved');
+      } catch (e: any) {
+        setCloudStatus(String(e?.code ?? '').includes('permission-denied') ? 'denied' : 'offline');
+      }
+    }, 900);
     return stamped;
   }, []);
 
@@ -535,28 +617,26 @@ export default function App() {
   );
 
   if (!account || screen === 'login') {
-    return shell(
-      <LoginScreen pal={pal} accounts={accounts}
-        onDone={async (acc: Account, isNew: boolean) => {
-          await persist(acc);
-          await saveSession(acc.id);
-          todayRef.current = iso(new Date()); setSelected(todayRef.current);
-          setScreen('calendar');
-          if (isNew) syncReminders(acc.data);
-        }} />,
-    );
+    return shell(<LoginScreen pal={pal} />);
   }
 
   if (screen === 'settings' || screen === 'profile' || screen === 'theme' || screen === 'notif') {
     return shell(
       <SettingsScreens
         screen={screen} setScreen={setScreen} pal={pal} dark={dark}
-        account={account} data={data} update={update}
-        onLogout={async () => { await saveSession(null); setAccount(null); setScreen('login'); setPanel(null); }}
+        account={account} data={data} update={update} cloudStatus={cloudStatus}
+        onLogout={async () => { setPanel(null); await saveSession(null); await signOutAll(); }}
         onDelete={async () => {
+          try {
+            await deleteCloudData(account.id).catch(() => {});
+            await deleteAuthUser();
+          } catch (e) {
+            Alert.alert('Não consegui apagar', friendlyAuthError(e));
+            return;
+          }
           const next = accounts.filter(a => a.id !== account.id);
           setAccounts(next); await saveAccounts(next);
-          await saveSession(null); setAccount(null); setScreen('login');
+          await saveSession(null);
         }}
         onImport={async (imported: UserData) => { await persist({ ...account, data: { ...defaultData(), ...imported } }); }}
       />,
@@ -1075,37 +1155,52 @@ function DayDetail({ pal, data, dateIso, wx }: any) {
 
 /* ---------- login ---------- */
 
-function LoginScreen({ pal, accounts, onDone }: any) {
-  const [mode, setMode] = useState<'login' | 'create'>('login');
+function GoogleG() {
+  // "G" colorido oficial, desenhado em SVG
+  return (
+    <Svg width={22} height={22} viewBox="0 0 48 48">
+      <Path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.7-.4-3.9z" />
+      <Path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z" />
+      <Path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z" />
+      <Path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.7-.4-3.9z" />
+    </Svg>
+  );
+}
+
+function LoginScreen({ pal }: any) {
+  const [mode, setMode] = useState<'login' | 'create' | 'forgot'>('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [show, setShow] = useState(false);
   const [error, setError] = useState('');
+  const [info, setInfo] = useState('');
+  const [busy, setBusy] = useState(false);
   const theme = resolveTheme('auto');
 
-  const submit = async () => {
+  const run = async (fn: () => Promise<any>) => {
+    setError(''); setInfo(''); setBusy(true);
+    try { await fn(); }
+    catch (e) { setError(friendlyAuthError(e)); }
+    finally { setBusy(false); }
+  };
+  const google = () => run(() => signInWithGoogle());
+  const submit = () => {
     const mail = email.trim().toLowerCase();
     if (!mail.includes('@')) { setError('Digite um e-mail válido.'); return; }
-    if (password.length < 4) { setError('A senha precisa ter pelo menos 4 caracteres.'); return; }
+    if (mode === 'forgot') {
+      run(async () => {
+        await resetPassword(mail);
+        setInfo('E-mail enviado! Confira sua caixa de entrada para redefinir a senha.');
+      });
+      return;
+    }
+    if (password.length < 6) { setError('A senha precisa ter pelo menos 6 caracteres.'); return; }
     if (mode === 'create') {
       if (!name.trim()) { setError('Digite seu nome.'); return; }
-      if (accounts.some((a: Account) => a.email === mail)) {
-        setError('Já existe uma conta com esse e-mail neste aparelho. Faça login.'); return;
-      }
-      const salt = newSalt();
-      const acc: Account = {
-        id: newSalt(), name: name.trim(), email: mail, salt,
-        passHash: await hashPassword(password, salt),
-        createdAt: new Date().toISOString(), data: defaultData(),
-      };
-      onDone(acc, true);
+      run(() => createEmail(name, mail, password));
     } else {
-      const acc = accounts.find((a: Account) => a.email === mail);
-      if (!acc) { setError('Conta não encontrada neste aparelho. Crie uma conta.'); return; }
-      const hash = await hashPassword(password, acc.salt);
-      if (hash !== acc.passHash) { setError('Senha incorreta. Tente de novo.'); return; }
-      onDone({ ...acc, data: { ...defaultData(), ...acc.data } }, false);
+      run(() => signInEmail(mail, password));
     }
   };
 
@@ -1114,35 +1209,62 @@ function LoginScreen({ pal, accounts, onDone }: any) {
       <Text style={{ fontSize: 52, textAlign: 'center' }}>🗓️</Text>
       <Text style={[styles.title, { color: pal.text, textAlign: 'center', fontSize: 30 }]}>Minha Escala</Text>
       <Text style={{ color: pal.muted, textAlign: 'center', marginBottom: 8 }}>
-        Seu calendário de escala de trabalho, salvo neste aparelho.
+        Seu calendário de escala de trabalho, salvo na sua conta.
       </Text>
       <LetterGreeting greeting={theme.greeting} pal={pal} />
       <View style={[styles.panel, { backgroundColor: pal.surface, borderColor: pal.border }]}>
         <Text style={[styles.panelTitle, { color: pal.text }]}>
-          {mode === 'login' ? 'Entrar' : 'Criar conta'}
+          {mode === 'login' ? 'Entrar' : mode === 'create' ? 'Criar conta' : 'Recuperar senha'}
         </Text>
+        {mode !== 'forgot' && (
+          <>
+            <Pressable onPress={google} disabled={busy}
+              style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12,
+                backgroundColor: '#ffffff', borderWidth: 1, borderColor: '#dadce0',
+                borderRadius: 999, paddingVertical: 13, opacity: busy ? 0.6 : 1 }}>
+              <GoogleG />
+              <Text style={{ color: '#1f1f1f', fontWeight: '700', fontSize: 16 }}>Continuar com Google</Text>
+            </Pressable>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginVertical: 16 }}>
+              <View style={{ flex: 1, height: 1, backgroundColor: pal.border }} />
+              <Text style={{ color: pal.muted }}>ou</Text>
+              <View style={{ flex: 1, height: 1, backgroundColor: pal.border }} />
+            </View>
+          </>
+        )}
         {mode === 'create' && (
           <Field label="Nome" pal={pal} value={name} onChangeText={setName} placeholder="Seu nome" />
         )}
         <Field label="E-mail" pal={pal} value={email} onChangeText={setEmail}
           keyboardType="email-address" autoCapitalize="none" placeholder="voce@email.com" />
-        <Field label="Senha" pal={pal} value={password} onChangeText={setPassword}
-          secureTextEntry={!show} placeholder="Sua senha" />
-        <Pressable onPress={() => setShow(v => !v)} hitSlop={8} style={{ marginBottom: 12 }}>
-          <Text style={{ color: pal.primary, fontWeight: '700' }}>{show ? 'Ocultar senha' : 'Mostrar senha'}</Text>
-        </Pressable>
+        {mode !== 'forgot' && (
+          <>
+            <Field label="Senha" pal={pal} value={password} onChangeText={setPassword}
+              secureTextEntry={!show} placeholder="Sua senha" />
+            <Pressable onPress={() => setShow(v => !v)} hitSlop={8} style={{ marginBottom: 12 }}>
+              <Text style={{ color: pal.primary, fontWeight: '700' }}>{show ? 'Ocultar senha' : 'Mostrar senha'}</Text>
+            </Pressable>
+          </>
+        )}
         {!!error && <Text style={{ color: '#c62828', marginBottom: 12 }}>{error}</Text>}
-        <Btn label={mode === 'login' ? 'Entrar' : 'Criar conta e entrar'} pal={pal} onPress={submit} />
-        <Pressable onPress={() => { setMode(mode === 'login' ? 'create' : 'login'); setError(''); }}
-          hitSlop={8} style={{ marginTop: 16 }}>
+        {!!info && <Text style={{ color: '#1e7d46', marginBottom: 12, fontWeight: '700' }}>{info}</Text>}
+        <Btn label={busy ? 'Entrando…' : mode === 'login' ? 'Entrar' : mode === 'create' ? 'Criar conta e entrar' : 'Enviar link de recuperação'}
+          pal={pal} onPress={busy ? () => {} : submit} />
+        {mode === 'login' && (
+          <Pressable onPress={() => { setMode('forgot'); setError(''); setInfo(''); }} hitSlop={8} style={{ marginTop: 16 }}>
+            <Text style={{ color: pal.primary, fontWeight: '700', textAlign: 'center' }}>Esqueci minha senha</Text>
+          </Pressable>
+        )}
+        <Pressable onPress={() => { setMode(mode === 'login' ? 'create' : 'login'); setError(''); setInfo(''); }}
+          hitSlop={8} style={{ marginTop: 14 }}>
           <Text style={{ color: pal.primary, fontWeight: '700', textAlign: 'center' }}>
-            {mode === 'login' ? 'Ainda não tenho conta · Criar conta' : 'Já tenho conta · Entrar'}
+            {mode === 'login' ? 'Ainda não tem conta? Criar conta' : 'Já tenho conta · Entrar'}
           </Text>
         </Pressable>
       </View>
       <Text style={{ color: pal.muted, textAlign: 'center', fontSize: 12, marginTop: 14 }}>
-        A conta e os dados ficam salvos neste aparelho. Use Exportar backup em
-        Configurações para levar seus dados para outro celular.
+        Seus dados ficam salvos na sua conta: escala, horários, tema e clima
+        acompanham você em qualquer celular.
       </Text>
     </ScrollView>
   );
@@ -1150,7 +1272,7 @@ function LoginScreen({ pal, accounts, onDone }: any) {
 
 /* ---------- configurações ---------- */
 
-function SettingsScreens({ screen, setScreen, pal, dark, account, data, update, onLogout, onDelete, onImport }: any) {
+function SettingsScreens({ screen, setScreen, pal, dark, account, data, update, cloudStatus, onLogout, onDelete, onImport }: any) {
   const Header = ({ title, backTo, backLabel }: any) => (
     <View style={{ marginBottom: 16 }}>
       <Pressable onPress={() => setScreen(backTo)} hitSlop={10}>
@@ -1295,21 +1417,30 @@ function SettingsScreens({ screen, setScreen, pal, dark, account, data, update, 
     <ScrollView contentContainerStyle={styles.page}>
       <Header title="Perfil e conta" backTo="settings" backLabel="Voltar para Configurações" />
       <View style={[styles.panel, { backgroundColor: pal.surface, borderColor: pal.border, alignItems: 'center' }]}>
-        <View style={[styles.avatar, { backgroundColor: pal.primary }]}>
-          <Text style={{ color: '#fff', fontSize: 30, fontWeight: '800' }}>
-            {(account.name || '?')[0].toUpperCase()}
-          </Text>
-        </View>
+        {account.photoURL ? (
+          <Image source={{ uri: account.photoURL }} style={styles.avatar} />
+        ) : (
+          <View style={[styles.avatar, { backgroundColor: pal.primary }]}>
+            <Text style={{ color: '#fff', fontSize: 30, fontWeight: '800' }}>
+              {(account.name || '?')[0].toUpperCase()}
+            </Text>
+          </View>
+        )}
         <Text style={{ color: pal.text, fontWeight: '800', fontSize: 20, marginTop: 10 }}>{account.name}</Text>
         <Text style={{ color: pal.muted }}>{account.email}</Text>
         <Text style={{ color: pal.muted, fontSize: 13, marginTop: 6 }}>
           Conta criada em {created.getDate()} de {MONTHS[created.getMonth()]} de {created.getFullYear()}
         </Text>
-        {!!account.savedAt && (
-          <Text style={{ color: pal.muted, fontSize: 13 }}>
-            Dados salvos às {pad(new Date(account.savedAt).getHours())}:{pad(new Date(account.savedAt).getMinutes())}
-          </Text>
-        )}
+        <Text style={{ color: pal.muted, fontSize: 13, marginTop: 4 }}>
+          {account.provider === 'google.com' ? 'Conta Google' : 'Conta com e-mail e senha'}
+        </Text>
+        <Text style={{ fontSize: 13, marginTop: 6, fontWeight: '700',
+          color: cloudStatus === 'denied' ? '#c62828' : cloudStatus === 'offline' ? '#ef6c00' : '#1e7d46' }}>
+          {cloudStatus === 'saving' ? '☁️ Salvando na nuvem…'
+            : cloudStatus === 'denied' ? '⚠️ Nuvem aguardando as regras do banco no Firebase. Seus dados estão salvos neste aparelho.'
+            : cloudStatus === 'offline' ? '☁️ Sem internet agora. Salvo neste aparelho, sincroniza quando voltar.'
+            : '☁️ Dados salvos na nuvem — escala, horários e clima sincronizados'}
+        </Text>
       </View>
       <View style={[styles.panel, { backgroundColor: pal.surface, borderColor: pal.border, marginTop: 14 }]}>
         <Text style={[styles.panelTitle, { color: pal.text }]}>Backup</Text>
@@ -1325,7 +1456,7 @@ function SettingsScreens({ screen, setScreen, pal, dark, account, data, update, 
       <View style={{ gap: 8, marginTop: 14 }}>
         <Btn ghost label="Sair" pal={pal} onPress={onLogout} />
         <Btn danger label="Apagar minha conta" pal={pal} onPress={() =>
-          Alert.alert('Apagar conta?', 'Sua conta e todos os dados salvos neste aparelho serão apagados. Isso não tem volta.',
+          Alert.alert('Apagar conta?', 'Sua conta e todos os dados salvos na nuvem e neste aparelho serão apagados. Isso não tem volta.',
             [{ text: 'Cancelar', style: 'cancel' }, { text: 'Apagar', style: 'destructive', onPress: onDelete }])} />
       </View>
     </ScrollView>

@@ -21,6 +21,7 @@ export interface UserData {
 export interface Account {
   id: string; name: string; email: string; salt: string; passHash: string;
   createdAt: string; data: UserData; savedAt?: string;
+  photoURL?: string | null; provider?: string; // 'google.com' | 'password' (conta na nuvem)
 }
 
 export const defaultData = (): UserData => ({
