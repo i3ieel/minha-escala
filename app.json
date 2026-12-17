@@ -52,6 +52,12 @@
       ],
       "@react-native-community/datetimepicker",
       "@react-native-google-signin/google-signin"
-    ]
+    ],
+    "owner": "i3ieels-team",
+    "extra": {
+      "eas": {
+        "projectId": "0e6315bf-0ff0-4c27-a012-41679fbc4561"
+      }
+    }
   }
 }
