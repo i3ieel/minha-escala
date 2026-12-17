@@ -112,20 +112,20 @@ export interface Palette {
   bg: string; surface: string; surfaceAlt: string; text: string; muted: string;
   primary: string; onPrimary: string; work: string; workText: string;
   off: string; offText: string; holidayWork: string; holidayOffBg: string; holiday: string;
-  extra: string; extraText: string; accent: string; border: string; banner: string; bannerText: string;
+  extra: string; extraText: string; before: string; beforeText: string; accent: string; border: string; banner: string; bannerText: string;
 }
 export interface ThemeDef { id: ThemeId; label: string; greeting: string; attraction: string; light: Palette; dark: Palette }
 
 const base = (p: Partial<Palette>): Palette => ({
   bg: '#f4f7f4', surface: '#ffffff', surfaceAlt: '#eef3ee', text: '#16211a', muted: '#5c6b60',
   primary: '#1e7d46', onPrimary: '#ffffff', work: '#2e9e57', workText: '#ffffff',
-  off: '#dcefe2', offText: '#14532d', holidayWork: '#c62828', holidayOffBg: '#fbe3e3',
-  holiday: '#c62828', extra: '#1565c0', extraText: '#ffffff', accent: '#f2b705',
+  off: '#bfe6c8', offText: '#14532d', holidayWork: '#c62828', holidayOffBg: '#fbe3e3',
+  holiday: '#c62828', extra: '#1565c0', extraText: '#ffffff', before: '#e3ded2', beforeText: '#6d6455', accent: '#f2b705',
   border: '#d7e2d8', banner: '#fff8e1', bannerText: '#4e342e', ...p,
 });
 const darkBase = (p: Partial<Palette>): Palette => base({
   bg: '#0e1511', surface: '#18211b', surfaceAlt: '#1f2b22', text: '#e8f2ea', muted: '#9db3a4',
-  off: '#1d3325', offText: '#b9e4c6', holidayOffBg: '#3d1d1d', border: '#2a3a2f',
+  off: '#245c36', offText: '#c9f2d4', holidayOffBg: '#3d1d1d', before: '#2b2b2e', beforeText: '#a8a29a', border: '#2a3a2f',
   banner: '#2b2413', bannerText: '#ffe9b0', ...p,
 });
 
@@ -133,23 +133,23 @@ export const THEMES: ThemeDef[] = [
   { id: 'padrao', label: 'Padrão', greeting: '', attraction: '',
     light: base({}), dark: darkBase({}) },
   { id: 'natal', label: 'Natal', greeting: 'Feliz Natal!', attraction: '🎅🛷',
-    light: base({ bg: '#fdf3f0', primary: '#b71c1c', work: '#2e7d32', off: '#e3f0e4', extra: '#c49002', accent: '#c49002', banner: '#fff3d6', bannerText: '#8e1414', border: '#ecd9d2' }),
-    dark: darkBase({ bg: '#0d1f16', surface: '#17301f', surfaceAlt: '#1e3d28', primary: '#e05252', work: '#2e9e57', off: '#1d3a28', offText: '#b9e4c6', extra: '#e0aa00', accent: '#e0aa00', border: '#2c4a34', banner: '#fff3d6', bannerText: '#8e1414' }) },
+    light: base({ bg: '#fdf3f0', primary: '#b71c1c', work: '#2e7d32', off: '#b9e2c0', extra: '#c49002', accent: '#c49002', banner: '#fff3d6', bannerText: '#8e1414', border: '#ecd9d2' }),
+    dark: darkBase({ bg: '#0d1f16', surface: '#17301f', surfaceAlt: '#1e3d28', primary: '#e05252', work: '#2e9e57', off: '#256b3c', offText: '#b9e4c6', extra: '#e0aa00', accent: '#e0aa00', border: '#2c4a34', banner: '#fff3d6', bannerText: '#8e1414' }) },
   { id: 'ano-novo', label: 'Ano Novo', greeting: 'Feliz Ano Novo!', attraction: '🚀',
-    light: base({ bg: '#f2f3fb', primary: '#283593', work: '#3949ab', off: '#e2e5f7', offText: '#1a237e', extra: '#c49002', accent: '#f2b705', border: '#d5d9ef' }),
-    dark: darkBase({ bg: '#0b0e22', surface: '#151a38', primary: '#7986cb', work: '#3949ab', off: '#1d2450', offText: '#c5cae9', extra: '#e0aa00' }) },
+    light: base({ bg: '#f2f3fb', primary: '#283593', work: '#3949ab', off: '#bcc6f2', offText: '#1a237e', extra: '#c49002', accent: '#f2b705', border: '#d5d9ef' }),
+    dark: darkBase({ bg: '#0b0e22', surface: '#151a38', primary: '#7986cb', work: '#3949ab', off: '#2e3a85', offText: '#c5cae9', extra: '#e0aa00' }) },
   { id: 'carnaval', label: 'Carnaval', greeting: 'Bom Carnaval!', attraction: '☂️',
-    light: base({ bg: '#fdf2f8', primary: '#ad1457', work: '#7b1fa2', off: '#f3e2f7', offText: '#4a148c', extra: '#00838f', accent: '#fb8c00', border: '#f2d5e4' }),
-    dark: darkBase({ bg: '#1c0f1e', surface: '#2a1730', primary: '#ec407a', work: '#8e24aa', off: '#33183f', offText: '#e1bee7', extra: '#26c6da' }) },
+    light: base({ bg: '#fdf2f8', primary: '#ad1457', work: '#7b1fa2', off: '#e9bdf2', offText: '#4a148c', extra: '#00838f', accent: '#fb8c00', border: '#f2d5e4' }),
+    dark: darkBase({ bg: '#1c0f1e', surface: '#2a1730', primary: '#ec407a', work: '#8e24aa', off: '#55246e', offText: '#e1bee7', extra: '#26c6da' }) },
   { id: 'pascoa', label: 'Páscoa', greeting: 'Feliz Páscoa!', attraction: '🐰',
-    light: base({ bg: '#fdf6ec', primary: '#8e6cc8', work: '#66bb8a', off: '#e6f2e4', extra: '#d81b60', accent: '#ffb74d', border: '#ecdfc9' }),
+    light: base({ bg: '#fdf6ec', primary: '#8e6cc8', work: '#66bb8a', off: '#c2e8b4', extra: '#d81b60', accent: '#ffb74d', border: '#ecdfc9' }),
     dark: darkBase({ bg: '#17131f', surface: '#221c31', primary: '#b39ddb', work: '#43a047', extra: '#f06292' }) },
   { id: 'festa-junina', label: 'Festa Junina', greeting: 'Boa Festa Junina!', attraction: '🪗',
-    light: base({ bg: '#fdf3e3', primary: '#d84315', work: '#558b2f', off: '#eef3da', offText: '#33691e', extra: '#1565c0', accent: '#f9a825', border: '#efdcbb' }),
-    dark: darkBase({ bg: '#1a1208', surface: '#2a1d0e', primary: '#ff7043', work: '#689f38', off: '#2c3319', offText: '#dcedc8' }) },
+    light: base({ bg: '#fdf3e3', primary: '#d84315', work: '#558b2f', off: '#dcea9e', offText: '#33691e', extra: '#1565c0', accent: '#f9a825', border: '#efdcbb' }),
+    dark: darkBase({ bg: '#1a1208', surface: '#2a1d0e', primary: '#ff7043', work: '#689f38', off: '#4a5c22', offText: '#dcedc8' }) },
   { id: 'halloween', label: 'Halloween', greeting: 'Feliz Halloween!', attraction: '🧹🐈‍⬛',
-    light: base({ bg: '#f6f0fa', primary: '#6a1b9a', work: '#ef6c00', off: '#f3e5d8', offText: '#4e2600', extra: '#00838f', accent: '#fb8c00', border: '#e2d5ef' }),
-    dark: darkBase({ bg: '#120a1c', surface: '#1e1230', primary: '#ba68c8', work: '#ef6c00', off: '#2b1a33', offText: '#ffccbc', extra: '#26c6da' }) },
+    light: base({ bg: '#f6f0fa', primary: '#6a1b9a', work: '#ef6c00', off: '#f2cf9e', offText: '#4e2600', extra: '#00838f', accent: '#fb8c00', border: '#e2d5ef' }),
+    dark: darkBase({ bg: '#120a1c', surface: '#1e1230', primary: '#ba68c8', work: '#ef6c00', off: '#6b3d14', offText: '#ffccbc', extra: '#26c6da' }) },
 ];
 export const themeById = (id: ThemeId) => THEMES.find(t => t.id === id) ?? THEMES[0];
 
