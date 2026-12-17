@@ -13,7 +13,7 @@ import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system/legacy';
 import {
   Account, City, DayWeather, MONTHS, Palette, SCALES, STATES, THEMES, ThemeChoice,
-  UserData, WEEKDAYS, addDays, autoTheme, dayKind, defaultData, fetchCities,
+  UserData, WEEKDAYS, addDays, autoTheme, citiesOfUf, dayKind, defaultData,
   fetchForecast, fmtBR, fmtDateLong, fmtHours, geocodeCity, hashPassword,
   holidayName, iso, loadAccounts, loadLastDark, loadSession, newSalt, pad,
   parseISO, resolveTheme, reverseCity, saveAccounts, saveLastDark, saveSession,
@@ -492,12 +492,14 @@ export default function App() {
   const sc = scaleById(data.scaleId);
   const gross = shiftMinutes(data.hours.start, data.hours.end);
   const net = Math.max(gross - data.hours.pauseMin, 0);
-  const circles: { id: Exclude<PanelId, null>; icon: string; label: string; sub: string }[] = [
+  const circles: { id: Exclude<PanelId, null>; icon: string; label: string; sub: string; sub2?: string }[] = [
     { id: 'escala', icon: '🗓️', label: 'Escala', sub: sc.label },
     { id: 'extras', icon: '⭐', label: 'Extras', sub: `${data.extras.length}` },
     { id: 'resumo', icon: '📊', label: 'Resumo', sub: `${monthStats.work} trab.` },
     { id: 'horas', icon: '🕐', label: 'Horas', sub: fmtHours(net) },
-    { id: 'clima', icon: '🌤️', label: 'Clima', sub: data.city ? (ufOfCity(data.city) ? `${data.city.name} · ${ufOfCity(data.city)}` : data.city.name) : 'Escolher' },
+    { id: 'clima', icon: '🌤️', label: 'Clima',
+      sub: data.city ? data.city.name : 'Escolher',
+      sub2: data.city ? (ufOfCity(data.city) || undefined) : undefined },
   ];
 
   return shell(
@@ -528,7 +530,12 @@ export default function App() {
               }]}>
               <Text style={{ fontSize: 19 }}>{c.icon}</Text>
               <Text style={{ color: active ? '#fff' : pal.text, fontWeight: '700', fontSize: 11 }}>{c.label}</Text>
-              <Text numberOfLines={1} style={{ color: active ? '#e6f2e9' : pal.muted, fontSize: 9 }}>{c.sub}</Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65}
+                style={[styles.circleSub, { color: active ? '#e6f2e9' : pal.muted }]}>{c.sub}</Text>
+              {!!c.sub2 && (
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}
+                  style={[styles.circleSub, { color: active ? '#e6f2e9' : pal.muted, fontWeight: '800' }]}>{c.sub2}</Text>
+              )}
             </Pressable>
           );
         })}
@@ -808,34 +815,35 @@ function HorasPanel({ pal, data, update, stats, viewY, viewM }: any) {
   );
 }
 
-function ClimaPanel({ pal, data, update, forecast, wxError }: any) {
+const ClimaPanel = React.memo(function ClimaPanel({ pal, data, update, forecast, wxError }: any) {
   const [uf, setUf] = useState(() => ufOfCity(data.city));
-  const [cities, setCities] = useState<string[]>([]);
-  const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
-
+  // A lista de cidades é pesada (centenas de cards): ela só monta um instante
+  // depois que o painel começa a abrir, com o espaço já reservado, para a
+  // abertura não travar nem dar salto. Depois disso, trocar de estado é
+  // instantâneo porque as cidades já estão dentro do aplicativo.
+  const [listReady, setListReady] = useState(false);
   useEffect(() => {
-    if (uf && cities.length === 0) {
-      fetchCities(uf).then(setCities).catch(() => {});
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const t = setTimeout(() => setListReady(true), 380);
+    return () => clearTimeout(t);
   }, []);
 
-  const pickState = async (code: string) => {
-    setUf(code); setCities([]); setQuery(''); setBusy(true); setMsg('');
-    try { setCities(await fetchCities(code)); }
-    catch { setMsg('Não consegui carregar as cidades desse estado. Confira a internet.'); }
-    setBusy(false);
-  };
-  const pickCity = async (name: string) => {
-    const stateName = STATES.find(s => s[0] === uf)?.[1] ?? '';
+  const cities = useMemo(() => (uf ? citiesOfUf(uf) : []), [uf]);
+
+  const pickState = useCallback((code: string) => {
+    setUf(code); setMsg('');
+  }, []);
+  const pickCity = useCallback(async (name: string) => {
+    const stateName = STATES.find(st => st[0] === uf)?.[1] ?? '';
     setBusy(true); setMsg('');
-    const city = await geocodeCity(name, stateName);
+    try {
+      const city = await geocodeCity(name, stateName);
+      if (city) update({ city });
+      else setMsg('Não encontrei essa cidade. Tente outra da lista.');
+    } catch { setMsg('Não consegui buscar essa cidade agora. Confira a internet.'); }
     setBusy(false);
-    if (city) { update({ city }); setQuery(''); }
-    else setMsg('Não encontrei essa cidade. Tente outra da lista.');
-  };
+  }, [uf, update]);
   const useLocation = async () => {
     setBusy(true); setMsg('');
     try {
@@ -844,11 +852,24 @@ function ClimaPanel({ pal, data, update, forecast, wxError }: any) {
       const pos = await Location.getCurrentPositionAsync({});
       const city = await reverseCity(pos.coords.latitude, pos.coords.longitude);
       update({ city });
+      const cityUf = ufOfCity(city);
+      if (cityUf) setUf(cityUf);
     } catch { setMsg('Não consegui pegar sua localização agora.'); }
     setBusy(false);
   };
-  const norm = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  const filtered = query ? cities.filter(c => norm(c).includes(norm(query))) : cities;
+  const activeCity = data.city && ufOfCity(data.city) === uf ? data.city.name : '';
+  const renderCity = useCallback(({ item: name }: { item: string }) => {
+    const active = name === activeCity;
+    return (
+      <Pressable onPress={() => pickCity(name)}
+        style={[styles.chip, styles.cityChip, {
+          backgroundColor: active ? pal.primary : pal.surfaceAlt,
+          borderColor: active ? pal.primary : pal.border,
+        }]}>
+        <Text style={{ color: active ? '#fff' : pal.text, fontWeight: '700' }}>{name}</Text>
+      </Pressable>
+    );
+  }, [activeCity, pal, pickCity]);
 
   return (
     <View>
@@ -871,29 +892,30 @@ function ClimaPanel({ pal, data, update, forecast, wxError }: any) {
         </View>
       </ScrollView>
 
-      <Field label="2 · Cidade" pal={pal} value={query} onChangeText={setQuery}
-        editable={!!uf} placeholder={uf ? 'Buscar cidade (ou deslize os cards)' : 'Escolha o estado primeiro'} />
+      <Text style={[styles.label, { color: pal.muted }]}>
+        2 · Cidade{uf ? ` · ${cities.length} cidades de ${uf}, deslize para o lado` : ''}
+      </Text>
+      <View style={{ height: 56, marginBottom: 10, justifyContent: 'center' }}>
+        {!uf
+          ? <Text style={{ color: pal.muted }}>Escolha o estado acima para ver as cidades.</Text>
+          : !listReady
+            ? <Text style={{ color: pal.muted }}>Cidades de {uf}…</Text>
+            : (
+              <FlatList
+                key={uf}
+                horizontal showsHorizontalScrollIndicator={false}
+                data={cities} keyExtractor={name => name}
+                renderItem={renderCity}
+                extraData={activeCity}
+                initialNumToRender={8}
+                maxToRenderPerBatch={8}
+                windowSize={2}
+                updateCellsBatchingPeriod={50}
+                removeClippedSubviews
+                contentContainerStyle={{ gap: 8, paddingVertical: 2, alignItems: 'center' }} />
+            )}
+      </View>
       {busy && <ActivityIndicator color={pal.primary} style={{ marginVertical: 8 }} />}
-      {!!uf && cities.length > 0 && (
-        <FlatList
-          horizontal showsHorizontalScrollIndicator={false}
-          data={filtered} keyExtractor={name => name}
-          style={{ marginBottom: 10 }}
-          contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
-          ListEmptyComponent={<Text style={{ color: pal.muted }}>Nenhuma cidade com esse nome em {uf}.</Text>}
-          renderItem={({ item: name }) => {
-            const active = data.city?.name === name && ufOfCity(data.city) === uf;
-            return (
-              <Pressable onPress={() => pickCity(name)}
-                style={[styles.chip, styles.cityChip, {
-                  backgroundColor: active ? pal.primary : pal.surfaceAlt,
-                  borderColor: active ? pal.primary : pal.border,
-                }]}>
-                <Text style={{ color: active ? '#fff' : pal.text, fontWeight: '700' }}>{name}</Text>
-              </Pressable>
-            );
-          }} />
-      )}
       {!!msg && <Text style={{ color: '#c62828', marginVertical: 8 }}>{msg}</Text>}
       {!!wxError && <Text style={{ color: '#c62828', marginVertical: 8 }}>{wxError}</Text>}
 
@@ -905,7 +927,8 @@ function ClimaPanel({ pal, data, update, forecast, wxError }: any) {
       </View>
       <Text style={{ color: pal.muted, fontSize: 12, marginTop: 10 }}>
         A cidade escolhida fica salva na sua conta, para não precisar escolher de novo.
-        Estados e cidades: IBGE. Previsão: Open-Meteo, gratuita e sem chave, próximos 16 dias.
+        As cidades já vêm dentro do aplicativo (lista oficial do IBGE), então aparecem
+        na hora ao trocar de estado. Previsão: Open-Meteo, gratuita e sem chave, próximos 16 dias.
       </Text>
 
       {forecast.length > 0 && (
@@ -926,8 +949,7 @@ function ClimaPanel({ pal, data, update, forecast, wxError }: any) {
       )}
     </View>
   );
-}
-
+});
 function Legend({ pal, data, forecast }: any) {
   const Item = ({ color, label, dashed }: any) => (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 }}>
@@ -1275,9 +1297,11 @@ const styles = StyleSheet.create({
   bannerText: { fontSize: 18, fontWeight: '800' },
   circlesRow: { flexDirection: 'row', gap: 8, marginVertical: 10 },
   circle: {
-    flex: 1, height: 74, borderRadius: 999, borderWidth: 1,
-    alignItems: 'center', justifyContent: 'center', paddingHorizontal: 2,
+    flex: 1, height: 80, borderRadius: 999, borderWidth: 1,
+    alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5,
+    overflow: 'hidden',
   },
+  circleSub: { fontSize: 9, lineHeight: 11, textAlign: 'center', width: '100%', paddingHorizontal: 1 },
   panel: { borderWidth: 1, borderRadius: 18, padding: 16, marginBottom: 12 },
   panelTitle: { fontSize: 18, fontWeight: '800', marginBottom: 12 },
   label: { fontSize: 13, fontWeight: '700', marginBottom: 6 },

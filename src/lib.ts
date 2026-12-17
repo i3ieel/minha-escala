@@ -1,6 +1,7 @@
 // Minha Escala — biblioteca base: tipos, temas, feriados, escalas, clima.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Crypto from 'expo-crypto';
+import citiesData from './cities.json';
 
 export type ThemeId = 'padrao' | 'natal' | 'ano-novo' | 'carnaval' | 'pascoa' | 'festa-junina' | 'halloween';
 export type ThemeChoice = 'auto' | ThemeId;
@@ -205,7 +206,7 @@ export async function hashPassword(password: string, salt: string) {
 }
 export const newSalt = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
 
-// ---------- clima (Open-Meteo + IBGE) ----------
+// ---------- clima (Open-Meteo + cidades IBGE locais) ----------
 export interface DayWeather { date: string; code: number; tmax: number; tmin: number; rain: number }
 export const weatherLabel = (code: number): [string, string] => {
   if (code === 0) return ['☀️', 'céu limpo'];
@@ -242,12 +243,11 @@ export const STATES: [string, string][] = [
   ['RO','Rondônia'],['RR','Roraima'],['SC','Santa Catarina'],['SP','São Paulo'],
   ['SE','Sergipe'],['TO','Tocantins'],
 ];
-export async function fetchCities(uf: string): Promise<string[]> {
-  const r = await fetch(`https://servicodados.ibge.gov.br/api/v1/localidades/estados/${uf}/municipios`);
-  if (!r.ok) throw new Error('ibge');
-  const j = await r.json();
-  return j.map((c: any) => c.nome as string).sort((a: string, b: string) => a.localeCompare(b, 'pt-BR'));
-}
+// Municípios do IBGE embutidos no aplicativo (src/cities.json, gerado da API
+// oficial do IBGE): trocar de estado mostra as cidades na hora, sem rede,
+// sem espera e funcionando offline. Só a previsão usa internet.
+export const CITIES_BY_UF = citiesData as Record<string, string[]>;
+export const citiesOfUf = (uf: string): string[] => CITIES_BY_UF[uf] ?? [];
 export async function geocodeCity(name: string, stateName: string): Promise<City | null> {
   const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=10&language=pt&format=json`;
   const r = await fetch(url);
