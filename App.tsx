@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo, ActivityIndicator, Alert, Animated, Easing, Modal,
-  Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View,
+  FlatList, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View,
   useColorScheme, useWindowDimensions,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import DateTimePicker from '@react-native-community/datetimepicker';
 import Svg, { Circle, Ellipse, G, Line, Path, Polygon, Rect } from 'react-native-svg';
 import * as Location from 'expo-location';
 import * as DocumentPicker from 'expo-document-picker';
@@ -273,6 +274,56 @@ const Topic = ({ title, color, pal, children }: any) => (
   </View>
 );
 
+
+const PAUSE_TYPES = ['almoço', 'janta', 'ceia'];
+const effectivePauseType = (t: string) => (PAUSE_TYPES.includes(t) ? t : 'almoço');
+const ufOfCity = (city: City | null): string => {
+  if (!city?.state) return '';
+  const st = city.state.trim();
+  if (/^[A-Za-z]{2}$/.test(st)) return st.toUpperCase();
+  const norm = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  return STATES.find(([, name]) => norm(name) === norm(st))?.[0] ?? '';
+};
+const timeToDate = (hhmm: string) => {
+  const d = new Date(); const [h, m] = hhmm.split(':').map(Number);
+  d.setHours(h || 0, m || 0, 0, 0); return d;
+};
+const dateToTime = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+/** Campo que abre o seletor nativo (mini calendário / mini relógio) ao tocar. */
+const PickerField = ({ label, value, icon, pal, onPress }: any) => (
+  <View style={{ marginBottom: 12 }}>
+    <Text style={[styles.label, { color: pal.muted }]}>{label}</Text>
+    <Pressable onPress={onPress} accessibilityRole="button"
+      style={[styles.input, styles.pickerField, { backgroundColor: pal.surfaceAlt, borderColor: pal.border }]}>
+      <Text style={{ color: pal.text, fontSize: 16, fontWeight: '600' }}>{value}</Text>
+      <Text style={{ fontSize: 18 }}>{icon}</Text>
+    </Pressable>
+  </View>
+);
+
+/** Chip com destaque animado suave (0,45s, sem salto) ao selecionar. */
+function AnimatedChip({ label, active, pal, onPress, capitalize }: any) {
+  const a = useRef(new Animated.Value(active ? 1 : 0)).current;
+  useEffect(() => {
+    Animated.timing(a, { toValue: active ? 1 : 0, duration: 450, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
+  }, [active, a]);
+  return (
+    <Pressable onPress={onPress}>
+      <Animated.View style={[styles.chip, {
+        backgroundColor: a.interpolate({ inputRange: [0, 1], outputRange: [pal.surfaceAlt, pal.primary] }),
+        borderColor: a.interpolate({ inputRange: [0, 1], outputRange: [pal.border, pal.primary] }),
+        transform: [{ scale: a.interpolate({ inputRange: [0, 1], outputRange: [1, 1.07] }) }],
+      }]}>
+        <Animated.Text style={{
+          color: a.interpolate({ inputRange: [0, 1], outputRange: [pal.text, '#ffffff'] }),
+          fontWeight: '800', textTransform: capitalize ? 'capitalize' : 'none',
+        }}>{label}</Animated.Text>
+      </Animated.View>
+    </Pressable>
+  );
+}
+
 /* ---------- app ---------- */
 
 export default function App() {
@@ -288,9 +339,13 @@ export default function App() {
   const [wxError, setWxError] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
   const monthAnim = useRef(new Animated.Value(0)).current;
+  const scaleFade = useRef(new Animated.Value(1)).current;
+  const prevScale = useRef<string | null>(null);
   const halo = useRef(new Animated.Value(0)).current;
 
-  const data: UserData = account?.data ?? defaultData();
+  const data: UserData = account
+    ? { ...account.data, hours: { ...account.data.hours, pauseType: effectivePauseType(account.data.hours.pauseType) } }
+    : defaultData();
   const theme = resolveTheme(data.themeChoice);
   const dark = account ? (data.dark ?? systemDark) : loginDark;
   const pal = dark ? theme.dark : theme.light;
@@ -336,6 +391,14 @@ export default function App() {
       .catch(() => { if (alive) setWxError('Não consegui buscar a previsão agora. Confira a internet e tente de novo.'); });
     return () => { alive = false; };
   }, [account?.data.city]);
+
+  useEffect(() => {
+    if (prevScale.current && prevScale.current !== data.scaleId) {
+      scaleFade.setValue(0.25);
+      Animated.timing(scaleFade, { toValue: 1, duration: 450, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+    }
+    prevScale.current = data.scaleId;
+  }, [data.scaleId, scaleFade]);
 
   const wxByDate = useMemo(() => new Map(forecast.map(f => [f.date, f])), [forecast]);
 
@@ -428,13 +491,13 @@ export default function App() {
   /* ----- calendário ----- */
   const sc = scaleById(data.scaleId);
   const gross = shiftMinutes(data.hours.start, data.hours.end);
-  const net = Math.max(gross - (data.hours.pauseType === 'sem pausa' ? 0 : data.hours.pauseMin), 0);
+  const net = Math.max(gross - data.hours.pauseMin, 0);
   const circles: { id: Exclude<PanelId, null>; icon: string; label: string; sub: string }[] = [
     { id: 'escala', icon: '🗓️', label: 'Escala', sub: sc.label },
     { id: 'extras', icon: '⭐', label: 'Extras', sub: `${data.extras.length}` },
     { id: 'resumo', icon: '📊', label: 'Resumo', sub: `${monthStats.work} trab.` },
     { id: 'horas', icon: '🕐', label: 'Horas', sub: fmtHours(net) },
-    { id: 'clima', icon: '🌤️', label: 'Clima', sub: data.city ? data.city.name : 'Escolher' },
+    { id: 'clima', icon: '🌤️', label: 'Clima', sub: data.city ? (ufOfCity(data.city) ? `${data.city.name} · ${ufOfCity(data.city)}` : data.city.name) : 'Escolher' },
   ];
 
   return shell(
@@ -503,7 +566,7 @@ export default function App() {
         <Legend pal={pal} data={data} forecast={forecast} />
       </Panel>
 
-      <Animated.View style={{ transform: [{ translateX: monthAnim }] }}>
+      <Animated.View style={{ opacity: scaleFade, transform: [{ translateX: monthAnim }] }}>
         <View style={styles.weekRow}>
           {WEEKDAYS.map(d => (
             <Text key={d} style={[styles.weekday, { color: pal.muted }]}>{d}</Text>
@@ -569,46 +632,34 @@ export default function App() {
 /* ---------- painéis ---------- */
 
 function EscalaPanel({ pal, data, update }: any) {
-  const [startText, setStartText] = useState(fmtBR(data.scaleStart));
-  useEffect(() => setStartText(fmtBR(data.scaleStart)), [data.scaleStart]);
-  const applyStart = () => {
-    const m = startText.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-    if (!m) { Alert.alert('Data inválida', 'Use o formato dd/mm/aaaa.'); return; }
-    const d = new Date(+m[3], +m[2] - 1, +m[1]);
-    if (d.getDate() !== +m[1]) { Alert.alert('Data inválida', 'Confira o dia e o mês.'); return; }
-    update({ scaleStart: iso(d) });
-  };
+  const [showPicker, setShowPicker] = useState(false);
   return (
     <View>
       <Text style={[styles.panelTitle, { color: pal.text }]}>Sua escala</Text>
       <View style={styles.chipRow}>
-        {SCALES.map(s => {
-          const active = data.scaleId === s.id;
-          return (
-            <Pressable key={s.id} onPress={() => update({ scaleId: s.id })}
-              style={[styles.chip, { backgroundColor: active ? pal.primary : pal.surfaceAlt, borderColor: pal.border }]}>
-              <Text style={{ color: active ? '#fff' : pal.text, fontWeight: '800' }}>{s.label}</Text>
-            </Pressable>
-          );
-        })}
+        {SCALES.map(s => (
+          <AnimatedChip key={s.id} label={s.label} pal={pal}
+            active={data.scaleId === s.id} onPress={() => update({ scaleId: s.id })} />
+        ))}
       </View>
       <Text style={{ color: pal.muted, marginBottom: 12 }}>{scaleById(data.scaleId).desc}.</Text>
-      <Field label="Primeiro dia de trabalho da escala (dd/mm/aaaa)" pal={pal}
-        value={startText} onChangeText={setStartText} keyboardType="numeric" maxLength={10} />
-      <Btn label="Aplicar data de início" pal={pal} onPress={applyStart} />
+      <PickerField label="Primeiro dia de trabalho da escala" pal={pal} icon="🗓️"
+        value={fmtBR(data.scaleStart)} onPress={() => setShowPicker(true)} />
+      {showPicker && (
+        <DateTimePicker value={parseISO(data.scaleStart)} mode="date" display="default" locale="pt-BR"
+          onChange={(event: any, date?: Date) => {
+            setShowPicker(false);
+            if (event.type === 'set' && date) update({ scaleStart: iso(date) });
+          }} />
+      )}
     </View>
   );
 }
 
 function ExtrasPanel({ pal, data, update, selected }: any) {
-  const [text, setText] = useState('');
+  const [showPicker, setShowPicker] = useState(false);
   const add = (dateIso: string) => {
     if (!data.extras.includes(dateIso)) update({ extras: [...data.extras, dateIso].sort() });
-  };
-  const addFromText = () => {
-    const m = text.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-    if (!m) { Alert.alert('Data inválida', 'Use o formato dd/mm/aaaa.'); return; }
-    add(`${m[3]}-${m[2]}-${m[1]}`); setText('');
   };
   return (
     <View>
@@ -616,9 +667,15 @@ function ExtrasPanel({ pal, data, update, selected }: any) {
       <Text style={{ color: pal.muted, marginBottom: 12 }}>
         Data extra é um dia com algo diferente para você. Ela não é feriado e a marcação é igual em qualquer dia.
       </Text>
-      <Field label="Adicionar data (dd/mm/aaaa)" pal={pal} value={text}
-        onChangeText={setText} keyboardType="numeric" maxLength={10} placeholder="Ex.: 15/03/2027" />
-      <Btn label="Adicionar data" pal={pal} onPress={addFromText} />
+      <Btn label="🗓️ Adicionar nova data" pal={pal} onPress={() => setShowPicker(true)} />
+      {showPicker && (
+        <DateTimePicker value={selected ? parseISO(selected) : new Date()} mode="date"
+          display="default" locale="pt-BR"
+          onChange={(event: any, date?: Date) => {
+            setShowPicker(false);
+            if (event.type === 'set' && date) add(iso(date));
+          }} />
+      )}
       {selected && !data.extras.includes(selected) && (
         <View style={{ marginTop: 8 }}>
           <Btn ghost label={`Marcar ${fmtBR(selected)} como data extra`} pal={pal} onPress={() => add(selected)} />
@@ -675,52 +732,52 @@ function ResumoPanel({ pal, data, viewY, viewM, stats }: any) {
   );
 }
 
-const PAUSES = ['almoço', 'janta', 'ceia', 'intervalo', 'sem pausa'];
 function HorasPanel({ pal, data, update, stats, viewY, viewM }: any) {
   const h = data.hours;
-  const set = (patch: any) => update({ hours: { ...h, ...patch } });
+  const pauseType = effectivePauseType(h.pauseType);
+  const [picker, setPicker] = useState<'start' | 'end' | 'pause' | null>(null);
+  // Migra valores antigos (intervalo/sem pausa) para almoço, sem perder a duração.
+  useEffect(() => {
+    if (h.pauseType !== pauseType) update({ hours: { ...h, pauseType } });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [h.pauseType]);
+  const set = (patch: any) => update({ hours: { ...h, pauseType, ...patch } });
   const gross = shiftMinutes(h.start, h.end);
-  const pause = h.pauseType === 'sem pausa' ? 0 : h.pauseMin;
+  const pause = h.pauseMin;
   const net = Math.max(gross - pause, 0);
   const sc = scaleById(data.scaleId);
   const daysPerWeek = (sc.work / (sc.work + sc.off)) * 7;
+  const pauseDate = () => { const d = new Date(); d.setHours(Math.floor(pause / 60), pause % 60, 0, 0); return d; };
   return (
     <View>
       <Text style={[styles.panelTitle, { color: pal.text }]}>Horas trabalhadas</Text>
       <View style={{ flexDirection: 'row', gap: 10 }}>
         <View style={{ flex: 1 }}>
-          <Field label="Entrada (hh:mm)" pal={pal} value={h.start} maxLength={5}
-            onChangeText={(t: string) => set({ start: t })} keyboardType="numeric" />
+          <PickerField label="Entrada" pal={pal} icon="🕐" value={h.start} onPress={() => setPicker('start')} />
         </View>
         <View style={{ flex: 1 }}>
-          <Field label="Saída (hh:mm)" pal={pal} value={h.end} maxLength={5}
-            onChangeText={(t: string) => set({ end: t })} keyboardType="numeric" />
+          <PickerField label="Saída" pal={pal} icon="🕐" value={h.end} onPress={() => setPicker('end')} />
         </View>
       </View>
       <Text style={[styles.label, { color: pal.muted }]}>Pausa</Text>
       <View style={styles.chipRow}>
-        {PAUSES.map(p => {
-          const active = h.pauseType === p;
-          return (
-            <Pressable key={p} onPress={() => set({ pauseType: p })}
-              style={[styles.chip, { backgroundColor: active ? pal.primary : pal.surfaceAlt, borderColor: pal.border }]}>
-              <Text style={{ color: active ? '#fff' : pal.text, fontWeight: '700', textTransform: 'capitalize' }}>{p}</Text>
-            </Pressable>
-          );
-        })}
+        {PAUSE_TYPES.map(p => (
+          <AnimatedChip key={p} label={p} pal={pal} capitalize
+            active={pauseType === p} onPress={() => set({ pauseType: p })} />
+        ))}
       </View>
-      {h.pauseType !== 'sem pausa' && (
-        <View style={styles.chipRow}>
-          {[30, 60, 90, 120].map(min => {
-            const active = h.pauseMin === min;
-            return (
-              <Pressable key={min} onPress={() => set({ pauseMin: min })}
-                style={[styles.chip, { backgroundColor: active ? pal.primary : pal.surfaceAlt, borderColor: pal.border }]}>
-                <Text style={{ color: active ? '#fff' : pal.text, fontWeight: '700' }}>{fmtHours(min)}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
+      <PickerField label={`Tempo de ${pauseType}`} pal={pal} icon="⏱️"
+        value={fmtHours(pause)} onPress={() => setPicker('pause')} />
+      {picker && (
+        <DateTimePicker
+          value={picker === 'pause' ? pauseDate() : timeToDate(picker === 'start' ? h.start : h.end)}
+          mode="time" display="default" locale="pt-BR" is24Hour
+          onChange={(event: any, date?: Date) => {
+            const which = picker; setPicker(null);
+            if (event.type !== 'set' || !date) return;
+            if (which === 'pause') set({ pauseMin: date.getHours() * 60 + date.getMinutes() });
+            else set({ [which]: dateToTime(date) });
+          }} />
       )}
       {pause >= gross && (
         <Text style={{ color: '#c62828', marginBottom: 10 }}>
@@ -730,7 +787,7 @@ function HorasPanel({ pal, data, update, stats, viewY, viewM }: any) {
       <Topic title="Por dia" color={pal.primary} pal={pal}>
         <Text style={{ color: pal.text }}>
           Jornada de {fmtHours(gross)} ({h.start} às {h.end})
-          {pause > 0 ? ` − ${fmtHours(pause)} de ${h.pauseType}` : ''} = <Text style={{ fontWeight: '800' }}>{fmtHours(net)} líquidas</Text>
+          {pause > 0 ? ` − ${fmtHours(pause)} de ${pauseType}` : ''} = <Text style={{ fontWeight: '800' }}>{fmtHours(net)} líquidas</Text>
         </Text>
       </Topic>
       <Topic title="Por semana" color={pal.primary} pal={pal}>
@@ -752,11 +809,18 @@ function HorasPanel({ pal, data, update, stats, viewY, viewM }: any) {
 }
 
 function ClimaPanel({ pal, data, update, forecast, wxError }: any) {
-  const [uf, setUf] = useState('');
+  const [uf, setUf] = useState(() => ufOfCity(data.city));
   const [cities, setCities] = useState<string[]>([]);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
+
+  useEffect(() => {
+    if (uf && cities.length === 0) {
+      fetchCities(uf).then(setCities).catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const pickState = async (code: string) => {
     setUf(code); setCities([]); setQuery(''); setBusy(true); setMsg('');
@@ -783,16 +847,15 @@ function ClimaPanel({ pal, data, update, forecast, wxError }: any) {
     } catch { setMsg('Não consegui pegar sua localização agora.'); }
     setBusy(false);
   };
-  const filtered = query
-    ? cities.filter(c => c.toLowerCase().includes(query.toLowerCase())).slice(0, 30)
-    : [];
+  const norm = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const filtered = query ? cities.filter(c => norm(c).includes(norm(query))) : cities;
 
   return (
     <View>
       <Text style={[styles.panelTitle, { color: pal.text }]}>Clima nas folgas</Text>
       {data.city
         ? <Text style={{ color: pal.muted, marginBottom: 10 }}>
-            Cidade atual: {data.city.name}{data.city.state ? `, ${data.city.state}` : ''} — {data.city.country}
+            Cidade atual: {data.city.name}{ufOfCity(data.city) ? ` · ${ufOfCity(data.city)}` : data.city.state ? `, ${data.city.state}` : ''} — {data.city.country}
           </Text>
         : <Text style={{ color: pal.muted, marginBottom: 10 }}>Nenhuma cidade escolhida ainda.</Text>}
 
@@ -809,15 +872,28 @@ function ClimaPanel({ pal, data, update, forecast, wxError }: any) {
       </ScrollView>
 
       <Field label="2 · Cidade" pal={pal} value={query} onChangeText={setQuery}
-        editable={!!uf} placeholder={uf ? 'Digite o nome da sua cidade' : 'Escolha o estado primeiro'} />
+        editable={!!uf} placeholder={uf ? 'Buscar cidade (ou deslize os cards)' : 'Escolha o estado primeiro'} />
       {busy && <ActivityIndicator color={pal.primary} style={{ marginVertical: 8 }} />}
-      {filtered.map(name => (
-        <Pressable key={name} onPress={() => pickCity(name)}
-          style={[styles.listRow, { borderColor: pal.border }]}>
-          <Text style={{ color: pal.text }}>{name}</Text>
-          <Text style={{ color: pal.primary, fontWeight: '700' }}>Escolher</Text>
-        </Pressable>
-      ))}
+      {!!uf && cities.length > 0 && (
+        <FlatList
+          horizontal showsHorizontalScrollIndicator={false}
+          data={filtered} keyExtractor={name => name}
+          style={{ marginBottom: 10 }}
+          contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
+          ListEmptyComponent={<Text style={{ color: pal.muted }}>Nenhuma cidade com esse nome em {uf}.</Text>}
+          renderItem={({ item: name }) => {
+            const active = data.city?.name === name && ufOfCity(data.city) === uf;
+            return (
+              <Pressable onPress={() => pickCity(name)}
+                style={[styles.chip, styles.cityChip, {
+                  backgroundColor: active ? pal.primary : pal.surfaceAlt,
+                  borderColor: active ? pal.primary : pal.border,
+                }]}>
+                <Text style={{ color: active ? '#fff' : pal.text, fontWeight: '700' }}>{name}</Text>
+              </Pressable>
+            );
+          }} />
+      )}
       {!!msg && <Text style={{ color: '#c62828', marginVertical: 8 }}>{msg}</Text>}
       {!!wxError && <Text style={{ color: '#c62828', marginVertical: 8 }}>{wxError}</Text>}
 
@@ -1209,6 +1285,8 @@ const styles = StyleSheet.create({
   btn: { borderRadius: 14, paddingVertical: 13, paddingHorizontal: 16 },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
   chip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 },
+  cityChip: { borderRadius: 16, paddingHorizontal: 16, paddingVertical: 10 },
+  pickerField: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   listRow: {
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
     borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 8, gap: 8,

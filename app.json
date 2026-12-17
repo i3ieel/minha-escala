@@ -48,7 +48,8 @@
           "resizeMode": "contain",
           "backgroundColor": "#14532d"
         }
-      ]
+      ],
+      "@react-native-community/datetimepicker"
     ]
   }
 }
