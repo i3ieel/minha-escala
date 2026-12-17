@@ -153,68 +153,12 @@ function AnimatedChip({ label, active, pal, onPress, capitalize }: any) {
 
 
 /* ---------- virada de página (mês) ----------
-   Folha flexível em faixas verticais: a borda livre levanta e rola
-   primeiro, a dobra viaja pela página e a lombada (esquerda) é a última
-   a se mover — igual à prévia v2 aprovada. Cada faixa projeta só com
-   compressão (|cos| <= 1), então os números nunca ampliam. Quando a
-   faixa passa de 90° mostra o verso creme em branco, sem texto espelhado. */
-const TURN_STRIPS = 14;
-const TURN_SAMPLES = 21;
-const TURN_T = Array.from({ length: TURN_SAMPLES }, (_, j) => j / (TURN_SAMPLES - 1));
-
-function thetaAt(u: number, t: number) {
-  const a = 1.0 - 1.75 * t; // frente da dobra: da borda livre até a lombada
-  const x = Math.min(1, Math.max(0, (u - a) / 0.6));
-  return Math.PI * x * x * (3 - 2 * x); // smoothstep: curva macia
-}
-function projX(u: number, t: number) {
-  // posição horizontal projetada do ponto u da folha (integral de cos)
-  const n = 24;
-  let sum = 0;
-  for (let k = 0; k < n; k++) sum += Math.cos(thetaAt(((k + 0.5) / n) * u, t));
-  return (sum * u) / n;
-}
-interface StripFrame {
-  tx: number[]; scaleX: number[]; ty: number[]; scaleY: number[];
-  shade: number[]; front: number[]; back: number[];
-}
-function buildStripFrames(reverse: boolean): StripFrame[] {
-  return Array.from({ length: TURN_STRIPS }, (_, i) => {
-    const f: StripFrame = { tx: [], scaleX: [], ty: [], scaleY: [], shade: [], front: [], back: [] };
-    for (const tt of TURN_T) {
-      const t = reverse ? 1 - tt : tt;
-      const u0 = i / TURN_STRIPS, u1 = (i + 1) / TURN_STRIPS, uc = (i + 0.5) / TURN_STRIPS;
-      const x0 = projX(u0, t), x1 = projX(u1, t);
-      const sx = (x1 - x0) * TURN_STRIPS;
-      const th = thetaAt(uc, t);
-      const sin = Math.sin(th), cos = Math.cos(th);
-      f.tx.push(x0 - 1 / (2 * TURN_STRIPS) + sx / (2 * TURN_STRIPS)); // fração da largura
-      f.scaleX.push(sx);
-      f.ty.push(-6 * sin);
-      f.scaleY.push(1 - 0.02 * sin);
-      f.shade.push(0.26 * sin);
-      f.front.push(cos > 0.02 ? 1 : 0);
-      f.back.push(cos < -0.02 ? 1 : 0);
-    }
-    return f;
-  });
-}
-const STRIP_FRAMES_NEXT = buildStripFrames(false);
-const STRIP_FRAMES_PREV = buildStripFrames(true);
-function shadowFrames(reverse: boolean) {
-  const x: number[] = [], o: number[] = [];
-  for (const tt of TURN_T) {
-    const t = reverse ? 1 - tt : tt;
-    const a = 1.0 - 1.75 * t;
-    const uf = Math.min(1, Math.max(0, a + 0.3));
-    x.push(projX(uf, t));
-    o.push(0.45 * Math.sin(Math.PI * tt));
-  }
-  return { x, o };
-}
-const SHADOW_NEXT = shadowFrames(false);
-const SHADOW_PREV = shadowFrames(true);
-
+   Folha única recortada por largura animada (overflow hidden num único
+   contêiner, SEM transform de escala nos filhos): no Android, faixas com
+   scaleX quebravam o recorte e duplicavam título/dias. Aqui a folha sai
+   enrolando da direita para a lombada (próximo mês) ou desdobra da
+   lombada (mês anterior), com rolo de papel creme e sombra suave na
+   dobra. Os números nunca ampliam nem duplicam: só são revelados. */
 const monthCells = (y: number, m: number) => {
   const first = new Date(y, m, 1);
   const start = addDays(first, -first.getDay()); // domingo
@@ -300,91 +244,77 @@ function MonthPage({ y, m, pal, data, wxByDate, selected, halo, onSelectDay }: a
   );
 }
 
-/** Folha virando por cima da página de baixo (faixas verticais). */
+/** Folha virando por cima da página de baixo (recorte por largura). */
 function TurnOverlay({ turn, pageW, pal, data, wxByDate, selected, progress }: any) {
-  const frames = turn.dir > 0 ? STRIP_FRAMES_NEXT : STRIP_FRAMES_PREV;
-  const shadow = turn.dir > 0 ? SHADOW_NEXT : SHADOW_PREV;
-  const y = turn.dir > 0 ? turn.fromY : turn.toY;
-  const m = turn.dir > 0 ? turn.fromM : turn.toM;
-  const cells = useMemo(() => monthCells(y, m), [y, m]);
+  const next = turn.dir > 0;
+  const y = next ? turn.fromY : turn.toY;
+  const m = next ? turn.fromM : turn.toM;
   if (!pageW) return null;
-  const stripW = pageW / TURN_STRIPS;
-  const innerW = pageW - 16;
-  const colW = innerW / 7;
-  const cellW = colW - 4;
-  const cellH = cellW / 0.85;
-  const interp = (out: number[]) => progress.interpolate({ inputRange: TURN_T, outputRange: out });
+  const width = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: next ? [pageW, 0] : [0, pageW],
+  });
+  const edgeX = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: next ? [pageW - 20, -20] : [-20, pageW - 20],
+  });
+  const curlOpacity = progress.interpolate({
+    inputRange: [0, 0.12, 0.85, 1], outputRange: [0, 1, 1, 0],
+  });
+  const shade = progress.interpolate({
+    inputRange: [0, 1], outputRange: next ? [0, 0.16] : [0.16, 0],
+  });
   return (
-    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-      {/* sombra macia da dobra sobre a página de baixo */}
-      <Animated.View style={[styles.foldShadow, {
-        opacity: interp(shadow.o),
-        transform: [{ translateX: interp(shadow.x.map(v => v * pageW - 35)) }],
-      }]}>
-        <Svg width="100%" height="100%" preserveAspectRatio="none" viewBox="0 0 70 100">
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: 'hidden', borderRadius: 20 }]}>
+      {/* sombra suave projetada pela dobra sobre a página de baixo */}
+      <Animated.View style={{
+        position: 'absolute', top: 0, bottom: 0, left: 0, width: 64,
+        opacity: curlOpacity,
+        transform: [{ translateX: Animated.add(edgeX, -34) }],
+      }}>
+        <Svg width="100%" height="100%" preserveAspectRatio="none" viewBox="0 0 64 100">
           <Defs>
-            <LinearGradient id="foldShade" x1="0" y1="0" x2="1" y2="0">
+            <LinearGradient id="foldShade2" x1="0" y1="0" x2="1" y2="0">
               <Stop offset="0" stopColor="#000" stopOpacity="0" />
-              <Stop offset="0.5" stopColor="#000" stopOpacity="0.55" />
+              <Stop offset="0.75" stopColor="#000" stopOpacity="0.35" />
               <Stop offset="1" stopColor="#000" stopOpacity="0" />
             </LinearGradient>
           </Defs>
-          <Rect x="0" y="0" width="70" height="100" fill="url(#foldShade)" />
+          <Rect x="0" y="0" width="64" height="100" fill="url(#foldShade2)" />
         </Svg>
       </Animated.View>
-      {frames.map((f, i) => {
-        const col = Math.floor(i / 2);
-        const sliceLeft = 8 - i * stripW;
-        return (
-          <Animated.View key={i} style={{
-            position: 'absolute', left: 0, top: 0, bottom: 0, width: stripW,
-            transform: [
-              { translateX: interp(f.tx.map(v => v * pageW)) },
-              { translateY: interp(f.ty) },
-              { scaleX: interp(f.scaleX) },
-              { scaleY: interp(f.scaleY) },
-            ],
-          }}>
-            {/* verso creme em branco */}
-            <Animated.View style={[StyleSheet.absoluteFill, {
-              backgroundColor: pal.banner, opacity: interp(f.back),
-            }]} />
-            {/* frente da folha (fatia da página) */}
-            <Animated.View style={[StyleSheet.absoluteFill, {
-              backgroundColor: pal.surface, opacity: interp(f.front), overflow: 'hidden',
-            }]}>
-              <View style={[styles.pageTitleRow, { width: innerW, marginLeft: sliceLeft }]}>
-                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}
-                  style={[styles.monthTitle, { color: pal.text }]}>{monthTitleOf(y, m)}</Text>
-              </View>
-              <View style={[styles.weekRow, { width: innerW, marginLeft: sliceLeft }]}>
-                {WEEKDAYS.map(d => (
-                  <Text key={d} style={[styles.weekday, { color: pal.muted }]}>{d}</Text>
-                ))}
-              </View>
-              {[0, 1, 2, 3, 4, 5].map(row => {
-                const date = cells[row * 7 + col];
-                const dateIso = iso(date);
-                return (
-                  <View key={row} style={{
-                    position: 'absolute',
-                    left: sliceLeft + col * colW + 2,
-                    top: 4 + 46 + 28 + row * (cellH + 5),
-                    width: cellW, height: cellH,
-                  }}>
-                    <CellContent date={date} inMonth={date.getMonth() === m} pal={pal} data={data}
-                      wx={wxByDate.get(dateIso)} isSel={selected === dateIso} halo={null} />
-                  </View>
-                );
-              })}
-            </Animated.View>
-            {/* sombreamento da curvatura */}
-            <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, {
-              backgroundColor: '#000', opacity: interp(f.shade),
-            }]} />
-          </Animated.View>
-        );
-      })}
+      {/* folha: recorte único por largura, conteúdo em largura fixa */}
+      <Animated.View style={{
+        position: 'absolute', left: 0, top: 0, bottom: 0, width,
+        overflow: 'hidden', backgroundColor: pal.surface,
+      }}>
+        <View style={{ width: pageW, paddingHorizontal: 8, paddingTop: 4 }}>
+          <MonthPage y={y} m={m} pal={pal} data={data} wxByDate={wxByDate}
+            selected={selected} halo={null} onSelectDay={null} />
+        </View>
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill,
+          { backgroundColor: '#000', opacity: shade }]} />
+      </Animated.View>
+      {/* rolo de papel na dobra (verso creme) */}
+      <Animated.View style={{
+        position: 'absolute', top: 2, bottom: 2, left: 0, width: 40,
+        opacity: curlOpacity,
+        transform: [{ translateX: edgeX }],
+        shadowColor: '#000', shadowOpacity: 0.35, shadowRadius: 6,
+        shadowOffset: { width: -3, height: 0 }, elevation: 6,
+      }}>
+        <Svg width="100%" height="100%" preserveAspectRatio="none" viewBox="0 0 40 100">
+          <Defs>
+            <LinearGradient id="curlRoll" x1="0" y1="0" x2="1" y2="0">
+              <Stop offset="0" stopColor={pal.banner} stopOpacity="0" />
+              <Stop offset="0.45" stopColor={pal.banner} />
+              <Stop offset="0.72" stopColor="#ffffff" />
+              <Stop offset="1" stopColor={pal.banner} />
+            </LinearGradient>
+          </Defs>
+          <Rect x="0" y="0" width="40" height="100" rx="18" fill="url(#curlRoll)" />
+        </Svg>
+      </Animated.View>
     </View>
   );
 }
@@ -533,7 +463,7 @@ export default function App() {
     Animated.timing(turnProgress, {
       toValue: 1, duration: 1250,
       easing: Easing.bezier(0.45, 0.02, 0.22, 1), // macio, pouso suave
-      useNativeDriver: true,
+      useNativeDriver: false, // largura do recorte anima no driver JS
     }).start(({ finished }) => {
       if (!finished) return;
       setTurn(null);
@@ -550,7 +480,13 @@ export default function App() {
     const d = new Date(intended.y, intended.m + delta, 1);
     const target = { y: d.getFullYear(), m: d.getMonth() };
     if (turn) {
-      pendingRef.current = { ...target, selectToday: pendingRef.current?.selectToday ?? false };
+      // no máximo UM mês extra além do destino da virada atual:
+      // toques rápidos não voam pelo ano nem embaralham a folha
+      const turnIdx = turn.toY * 12 + turn.toM;
+      const targetIdx = target.y * 12 + target.m;
+      if (Math.abs(targetIdx - turnIdx) <= 1) {
+        pendingRef.current = { ...target, selectToday: pendingRef.current?.selectToday ?? false };
+      }
     } else {
       startTurn(target.y, target.m, false, viewY, viewM);
     }
@@ -722,14 +658,14 @@ export default function App() {
             <Pressable onPress={goToday} hitSlop={6} accessibilityRole="button"
               accessibilityLabel="Ir para hoje"
               style={({ pressed }) => [styles.hojeBtn, {
-                backgroundColor: pal.primary, borderColor: pal.accent,
-                shadowColor: pal.primary,
+                backgroundColor: '#1e7d46', borderColor: '#f2b705',
+                shadowColor: '#1e7d46',
                 opacity: pressed ? 0.88 : 1,
                 transform: [{ scale: pressed ? 0.96 : 1 }, { translateY: pressed ? 1 : 0 }],
                 elevation: pressed ? 1 : 4,
               }]}>
               <Text style={{ fontSize: 13 }}>📅</Text>
-              <Text style={{ color: pal.onPrimary, fontWeight: '800', fontSize: 14 }}>Hoje</Text>
+              <Text style={{ color: '#ffffff', fontWeight: '800', fontSize: 14 }}>Hoje</Text>
             </Pressable>
             <Pressable onPress={() => goMonth(1)} hitSlop={8} accessibilityRole="button"
               accessibilityLabel="Próximo mês"
@@ -1442,7 +1378,7 @@ const styles = StyleSheet.create({
   },
   pageControls: {
     position: 'absolute', top: 7, left: 6, right: 6, height: 40,
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', zIndex: 20,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', zIndex: 30, elevation: 30,
   },
   arrowBtn: {
     width: 40, height: 40, borderRadius: 20, borderWidth: 1,
@@ -1450,7 +1386,7 @@ const styles = StyleSheet.create({
   },
   hojeBtn: {
     flexDirection: 'row', alignItems: 'center', gap: 5,
-    borderWidth: 2, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 8,
+    borderWidth: 2, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 8, minWidth: 92, justifyContent: 'center',
     shadowOpacity: 0.35, shadowRadius: 5, shadowOffset: { width: 0, height: 2 }, elevation: 4,
   },
   foldShadow: {
