@@ -1,3 +1,3 @@
 tag=v1.0.0
-apk_url=https://expo.dev/artifacts/eas/hTnubOc6UHLyUlh3M97Arcuc382vP3BTSCmjHzHv2Oo.apk
-asset_name=Minha-Escala-v1.0.0.apk
+apk_url=https://github.com/i3ieel/minha-escala/releases/download/v1.0.0/Minha-Escala-v1.0.0.apk
+asset_name=Minha-Escala.apk
