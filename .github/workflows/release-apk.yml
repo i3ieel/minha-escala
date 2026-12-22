@@ -1,0 +1,28 @@
+name: Publish release APK
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag
+        required: true
+        default: v1.0.0
+      apk_url:
+        description: APK download URL
+        required: true
+      asset_name:
+        description: Asset file name
+        required: true
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download APK
+        run: curl -L --fail -o "${{ inputs.asset_name }}" "${{ inputs.apk_url }}"
+      - name: Upload to release and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ inputs.tag }}" "${{ inputs.asset_name }}" --clobber --repo "${{ github.repository }}"
+          gh release edit "${{ inputs.tag }}" --draft=false --repo "${{ github.repository }}"
