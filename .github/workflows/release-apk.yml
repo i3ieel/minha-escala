@@ -12,17 +12,32 @@ on:
       asset_name:
         description: Asset file name
         required: true
+  push:
+    branches: [main]
+    paths:
+      - '.github/release-trigger.txt'
 permissions:
   contents: write
 jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      - name: Read release request
+        id: req
+        run: |
+          if [ -n "${{ inputs.tag }}" ]; then
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+            echo "apk_url=${{ inputs.apk_url }}" >> "$GITHUB_OUTPUT"
+            echo "asset_name=${{ inputs.asset_name }}" >> "$GITHUB_OUTPUT"
+          else
+            cat .github/release-trigger.txt >> "$GITHUB_OUTPUT"
+          fi
       - name: Download APK
-        run: curl -L --fail -o "${{ inputs.asset_name }}" "${{ inputs.apk_url }}"
+        run: curl -L --fail -o "${{ steps.req.outputs.asset_name }}" "${{ steps.req.outputs.apk_url }}"
       - name: Upload to release and publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "${{ inputs.tag }}" "${{ inputs.asset_name }}" --clobber --repo "${{ github.repository }}"
-          gh release edit "${{ inputs.tag }}" --draft=false --repo "${{ github.repository }}"
+          gh release upload "${{ steps.req.outputs.tag }}" "${{ steps.req.outputs.asset_name }}" --clobber --repo "${{ github.repository }}"
+          gh release edit "${{ steps.req.outputs.tag }}" --draft=false --repo "${{ github.repository }}"
