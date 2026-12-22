@@ -5,6 +5,12 @@ import {
   useColorScheme, useWindowDimensions,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import * as SplashScreen from 'expo-splash-screen';
+
+// Splash nativa fica até o primeiro conteúdo (cache local) estar na tela —
+// nada de spinner vermelho esperando rede. Some assim que `ready` liga.
+SplashScreen.preventAutoHideAsync().catch(() => {});
+SplashScreen.setOptions({ duration: 200, fade: true });
 import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Location from 'expo-location';
 import * as DocumentPicker from 'expo-document-picker';
@@ -14,8 +20,8 @@ import {
   Account, City, DayWeather, MONTHS, Palette, SCALES, STATES, THEMES, ThemeChoice,
   UserData, WEEKDAYS, addDays, autoTheme, citiesOfUf, dayKind, defaultData,
   fetchForecast, fmtBR, fmtDateLong, fmtHours, geocodeCity,
-  holidayName, iso, loadAccounts, loadLastDark, loadSession, pad,
-  parseISO, resolveTheme, reverseCity, saveAccounts, saveLastDark, saveSession,
+  holidayName, iso, loadCachedForecast, loadStartup, pad,
+  parseISO, resolveTheme, reverseCity, saveAccounts, saveCachedForecast, saveLastDark, saveSession,
   scaleById, shiftMinutes, themeById, toMin, weatherLabel,
 } from './src/lib';
 import { syncReminders } from './src/notifications';
@@ -24,7 +30,8 @@ import {
   resetPassword, saveCloudData, signInEmail, signInWithGoogle, signOutAll, watchAuth,
 } from './src/firebase';
 import { AnimatedBackground, LetterGreeting } from './src/scenery';
-import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
+import { TurnOverlay } from './src/pageTurn';
+import Svg, { Path } from 'react-native-svg';
 
 type Screen = 'login' | 'calendar' | 'settings' | 'profile' | 'theme' | 'notif';
 type PanelId = 'escala' | 'extras' | 'resumo' | 'horas' | 'clima' | null;
@@ -156,13 +163,87 @@ function AnimatedChip({ label, active, pal, onPress, capitalize }: any) {
 }
 
 
+/** Clareia uma cor hex misturando com branco (anel luminoso do círculo). */
+const lighten = (hex: string, amt: number) => {
+  const n = parseInt(hex.replace('#', ''), 16);
+  const mix = (c: number) => Math.round(c + (255 - c) * amt);
+  return `rgb(${mix(n >> 16)},${mix((n >> 8) & 255)},${mix(n & 255)})`;
+};
+
+/**
+ * Círculo Escala/Extras/Resumo/Horas/Clima. O do painel aberto acende:
+ * fundo na cor do círculo + anel luminoso claro com halo suave ao redor
+ * (prévia circles-glow.png aprovada). Só fade de opacidade/cor — sem
+ * pular, sem piscar; os ícones ficam estáticos.
+ */
+function CircleButton({ c, active, pal, dark, onPress }: any) {
+  const a = useRef(new Animated.Value(active ? 1 : 0)).current;
+  useEffect(() => {
+    Animated.timing(a, {
+      toValue: active ? 1 : 0, duration: 450,
+      easing: Easing.out(Easing.cubic), useNativeDriver: false,
+    }).start();
+  }, [active, a]);
+  const color: string = {
+    escala: pal.work,
+    extras: pal.extra,
+    resumo: pal.primary,
+    horas: dark ? '#8e44ad' : '#7b1fa2',
+    clima: dark ? '#0288d1' : '#0277bd',
+  }[c.id as string] ?? pal.primary;
+  const ring = lighten(color, 0.45);
+  return (
+    <Pressable onPress={onPress} style={{ flex: 1, zIndex: active ? 2 : 1 }}
+      accessibilityRole="button" accessibilityState={{ selected: active }}
+      accessibilityLabel={`${c.label}${active ? ', painel aberto' : ''}`}>
+      {/* halo suave em duas camadas + anel luminoso, só opacidade anima */}
+      <Animated.View pointerEvents="none" style={{
+        position: 'absolute', top: -7, left: -7, right: -7, bottom: -7,
+        borderRadius: 999, borderWidth: 7, borderColor: ring, opacity: Animated.multiply(a, 0.16),
+      }} />
+      <Animated.View pointerEvents="none" style={{
+        position: 'absolute', top: -4, left: -4, right: -4, bottom: -4,
+        borderRadius: 999, borderWidth: 4, borderColor: ring, opacity: Animated.multiply(a, 0.3),
+      }} />
+      <Animated.View style={[styles.circle, {
+        backgroundColor: a.interpolate({ inputRange: [0, 1], outputRange: [pal.surface, color] }),
+        borderColor: a.interpolate({ inputRange: [0, 1], outputRange: [pal.border, ring] }),
+        borderWidth: a.interpolate({ inputRange: [0, 1], outputRange: [1, 2.5] }),
+        shadowColor: color,
+        shadowOpacity: Animated.multiply(a, dark ? 0.85 : 0.55),
+        shadowRadius: 10, shadowOffset: { width: 0, height: 0 },
+        elevation: active ? 6 : 0,
+      }]}>
+        <Text style={{ fontSize: 19 }}>{c.icon}</Text>
+        <Animated.Text style={{
+          color: a.interpolate({ inputRange: [0, 1], outputRange: [pal.text, '#ffffff'] }),
+          fontWeight: '700', fontSize: 11,
+        }}>{c.label}</Animated.Text>
+        <Animated.Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65}
+          style={[styles.circleSub, {
+            color: a.interpolate({ inputRange: [0, 1], outputRange: [pal.muted, '#ffffff'] }),
+          }]}>{c.sub}</Animated.Text>
+        {!!c.sub2 && (
+          <Animated.Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}
+            style={[styles.circleSub, {
+              color: a.interpolate({ inputRange: [0, 1], outputRange: [pal.muted, '#ffffff'] }),
+              fontWeight: '800',
+            }]}>{c.sub2}</Animated.Text>
+        )}
+      </Animated.View>
+    </Pressable>
+  );
+}
+
 /* ---------- virada de página (mês) ----------
-   Folha única recortada por largura animada (overflow hidden num único
-   contêiner, SEM transform de escala nos filhos): no Android, faixas com
-   scaleX quebravam o recorte e duplicavam título/dias. Aqui a folha sai
-   enrolando da direita para a lombada (próximo mês) ou desdobra da
-   lombada (mês anterior), com rolo de papel creme e sombra suave na
-   dobra. Os números nunca ampliam nem duplicam: só são revelados. */
+   Virada estilo livro aprovada na prévia page-turn-book.mp4: a folha
+   dobra como página de livro (borda livre levanta primeiro, cantos
+   atrasam, verso claro aparece, sombra varre a página de baixo).
+   Implementada em src/pageTurn.tsx como malha SVG deformável num
+   único canvas — sem tiras RN (quebravam o clipping no Android) e
+   sem dependência nativa nova. Números só comprimem, nunca ampliam
+   nem duplicam. Um toque = um mês, no máximo um mês na fila, botão
+   Hoje por cima, movimento reduzido cai no deslize curto com fade. */
 const monthCells = (y: number, m: number) => {
   const first = new Date(y, m, 1);
   const start = addDays(first, -first.getDay()); // domingo
@@ -248,81 +329,6 @@ function MonthPage({ y, m, pal, data, wxByDate, selected, halo, onSelectDay }: a
   );
 }
 
-/** Folha virando por cima da página de baixo (recorte por largura). */
-function TurnOverlay({ turn, pageW, pal, data, wxByDate, selected, progress }: any) {
-  const next = turn.dir > 0;
-  const y = next ? turn.fromY : turn.toY;
-  const m = next ? turn.fromM : turn.toM;
-  if (!pageW) return null;
-  const width = progress.interpolate({
-    inputRange: [0, 1],
-    outputRange: next ? [pageW, 0] : [0, pageW],
-  });
-  const edgeX = progress.interpolate({
-    inputRange: [0, 1],
-    outputRange: next ? [pageW - 20, -20] : [-20, pageW - 20],
-  });
-  const curlOpacity = progress.interpolate({
-    inputRange: [0, 0.12, 0.85, 1], outputRange: [0, 1, 1, 0],
-  });
-  const shade = progress.interpolate({
-    inputRange: [0, 1], outputRange: next ? [0, 0.16] : [0.16, 0],
-  });
-  return (
-    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: 'hidden', borderRadius: 20 }]}>
-      {/* sombra suave projetada pela dobra sobre a página de baixo */}
-      <Animated.View style={{
-        position: 'absolute', top: 0, bottom: 0, left: 0, width: 64,
-        opacity: curlOpacity,
-        transform: [{ translateX: Animated.add(edgeX, -34) }],
-      }}>
-        <Svg width="100%" height="100%" preserveAspectRatio="none" viewBox="0 0 64 100">
-          <Defs>
-            <LinearGradient id="foldShade2" x1="0" y1="0" x2="1" y2="0">
-              <Stop offset="0" stopColor="#000" stopOpacity="0" />
-              <Stop offset="0.75" stopColor="#000" stopOpacity="0.35" />
-              <Stop offset="1" stopColor="#000" stopOpacity="0" />
-            </LinearGradient>
-          </Defs>
-          <Rect x="0" y="0" width="64" height="100" fill="url(#foldShade2)" />
-        </Svg>
-      </Animated.View>
-      {/* folha: recorte único por largura, conteúdo em largura fixa */}
-      <Animated.View style={{
-        position: 'absolute', left: 0, top: 0, bottom: 0, width,
-        overflow: 'hidden', backgroundColor: pal.surface,
-      }}>
-        <View style={{ width: pageW, paddingHorizontal: 8, paddingTop: 4 }}>
-          <MonthPage y={y} m={m} pal={pal} data={data} wxByDate={wxByDate}
-            selected={selected} halo={null} onSelectDay={null} />
-        </View>
-        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill,
-          { backgroundColor: '#000', opacity: shade }]} />
-      </Animated.View>
-      {/* rolo de papel na dobra (verso creme) */}
-      <Animated.View style={{
-        position: 'absolute', top: 2, bottom: 2, left: 0, width: 40,
-        opacity: curlOpacity,
-        transform: [{ translateX: edgeX }],
-        shadowColor: '#000', shadowOpacity: 0.35, shadowRadius: 6,
-        shadowOffset: { width: -3, height: 0 }, elevation: 6,
-      }}>
-        <Svg width="100%" height="100%" preserveAspectRatio="none" viewBox="0 0 40 100">
-          <Defs>
-            <LinearGradient id="curlRoll" x1="0" y1="0" x2="1" y2="0">
-              <Stop offset="0" stopColor={pal.banner} stopOpacity="0" />
-              <Stop offset="0.45" stopColor={pal.banner} />
-              <Stop offset="0.72" stopColor="#ffffff" />
-              <Stop offset="1" stopColor={pal.banner} />
-            </LinearGradient>
-          </Defs>
-          <Rect x="0" y="0" width="40" height="100" rx="18" fill="url(#curlRoll)" />
-        </Svg>
-      </Animated.View>
-    </View>
-  );
-}
-
 /* ---------- app ---------- */
 
 export default function App() {
@@ -334,8 +340,11 @@ export default function App() {
   const [panel, setPanel] = useState<PanelId>(null);
   const [loginDark, setLoginDark] = useState(false);
   const [cloudStatus, setCloudStatus] = useState<'idle' | 'saving' | 'saved' | 'offline' | 'denied'>('idle');
+  const [syncing, setSyncing] = useState(false); // sincronização de fundo (indicador discreto)
   const cloudTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const accountRef = useRef<Account | null>(null);
+  const editVersion = useRef(0); // sobe a cada edição local: nuvem atrasada não apaga edição nova
+  const authResolved = useRef(false);
   const [forecast, setForecast] = useState<DayWeather[]>([]);
   const [wxError, setWxError] = useState('');
   const [selected, setSelected] = useState<string>(() => iso(new Date()));
@@ -345,6 +354,7 @@ export default function App() {
   const turnProgress = useRef(new Animated.Value(0)).current;
   const [turn, setTurn] = useState<null | { dir: number; fromY: number; fromM: number; toY: number; toM: number; key: number }>(null);
   const [pageW, setPageW] = useState(0);
+  const [pageH, setPageH] = useState(0); // altura medida do cartão: overlay nasce no tamanho exato, sem chute
   const [reducedMotion, setReducedMotion] = useState(false);
   const pendingRef = useRef<null | { y: number; m: number; selectToday: boolean }>(null);
   const midTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -365,79 +375,149 @@ export default function App() {
     return () => sub.remove();
   }, []);
 
-  // Login oficial: a sessão do Firebase fica lembrada no aparelho.
-  // Ao entrar, baixa os dados da nuvem; na primeira vez, migra os dados
-  // da conta local antiga (mesmo e-mail ou última sessão) para a nuvem.
+  // Abertura rápida (login oficial com sessão lembrada):
+  // 1) cache local (contas/sessão) e restauração do Firebase Auth começam
+  //    em paralelo; com sessão lembrada o calendário aparece na hora, a
+  //    partir do cache, sem esperar rede;
+  // 2) Firestore e clima sincronizam em segundo plano e atualizam a tela
+  //    quando chegam (indicador discreto "Sincronizando…");
+  // 3) sem cache/sessão, espera só o Auth resolver e mostra o login;
+  // 4) se a sessão lembrada tiver expirado/sido revogada, o Auth avisa
+  //    (usuário nulo) e voltamos para o login limpando a sessão local.
   useEffect(() => {
     let alive = true;
-    (async () => {
-      const [list, sessionId, lastDark] = await Promise.all([loadAccounts(), loadSession(), loadLastDark()]);
-      if (!alive) return;
-      setAccounts(list);
-      setLoginDark(lastDark);
-      const unsub = watchAuth(async user => {
-        if (!alive) return;
-        if (!user) {
-          accountRef.current = null;
-          setAccount(null); setScreen('login'); setReady(true);
-          return;
-        }
-        const localList = await loadAccounts();
-        const cached = localList.find(a => a.id === user.uid);
-        const legacy = localList.find(a => a.email === (user.email ?? '').toLowerCase())
-          ?? localList.find(a => a.id === sessionId);
-        let data: UserData | null = null;
-        let status: typeof cloudStatus = 'saved';
-        try {
-          const cloud = await loadCloudData(user.uid);
-          if (cloud) data = cloud.data;
-        } catch (e: any) {
-          status = String(e?.code ?? '').includes('permission-denied') ? 'denied' : 'offline';
-        }
-        if (!data) {
-          data = cached?.data ?? legacy?.data ?? defaultData();
-          if (status !== 'denied') {
-            try {
-              await saveCloudData(user.uid, data, { name: user.displayName ?? legacy?.name ?? '', email: user.email ?? '' });
-              status = 'saved';
-            } catch (e: any) {
-              status = String(e?.code ?? '').includes('permission-denied') ? 'denied' : 'offline';
-            }
-          }
-        }
-        const acc: Account = {
-          id: user.uid,
-          name: user.displayName ?? legacy?.name ?? (user.email ?? '').split('@')[0],
-          email: user.email ?? '',
-          salt: '', passHash: '',
-          createdAt: user.metadata.creationTime ?? new Date().toISOString(),
-          data: { ...defaultData(), ...data },
-          savedAt: new Date().toISOString(),
-          photoURL: user.photoURL,
-          provider: user.providerData[0]?.providerId ?? 'password',
-        };
-        accountRef.current = acc;
-        setAccount(acc);
-        setCloudStatus(status);
-        setAccounts(prev => {
-          const next = prev.some(a => a.id === acc.id)
-            ? prev.map(a => (a.id === acc.id ? acc : a)) : [...prev, acc];
-          saveAccounts(next);
-          return next;
-        });
-        saveSession(acc.id);
-        todayRef.current = iso(new Date()); setSelected(todayRef.current);
-        setScreen('calendar');
-        setReady(true);
-        syncReminders(acc.data);
+    const localPromise = loadStartup();
+    let local: Awaited<typeof localPromise> | null = null;
+
+    const showAccount = (acc: Account) => {
+      accountRef.current = acc;
+      setAccount(acc);
+      setAccounts(prev => {
+        const base = prev.length ? prev : (local?.accounts ?? []);
+        const next = base.some(a => a.id === acc.id)
+          ? base.map(a => (a.id === acc.id ? acc : a)) : [...base, acc];
+        saveAccounts(next);
+        return next;
       });
-      return () => { unsub(); };
-    })();
-    return () => { alive = false; };
+      saveSession(acc.id);
+      todayRef.current = iso(new Date()); setSelected(todayRef.current);
+      setScreen('calendar');
+      setReady(true);
+    };
+
+    // 1) cache local primeiro: sessão lembrada abre o calendário já.
+    localPromise.then(start => {
+      if (!alive) return;
+      local = start;
+      setAccounts(start.accounts);
+      setLoginDark(start.lastDark);
+      const cached = start.sessionId
+        ? start.accounts.find(a => a.id === start.sessionId) : undefined;
+      if (cached && !authResolved.current && !accountRef.current) {
+        setSyncing(true);
+        showAccount({ ...cached, data: { ...defaultData(), ...cached.data } });
+        syncReminders(cached.data);
+      }
+    });
+
+    // 2) Auth em paralelo (não espera o cache): confirma a sessão e
+    //    dispara a sincronização da nuvem em segundo plano.
+    const unsub = watchAuth(async user => {
+      if (!alive) return;
+      authResolved.current = true;
+      if (!user) {
+        // sem sessão (ou expirada/revogada): login, sem calendário
+        accountRef.current = null;
+        setAccount(null); setSyncing(false); setScreen('login'); setReady(true);
+        saveSession(null);
+        return;
+      }
+      const start = local ?? await localPromise;
+      if (!alive) return;
+      local = start;
+      const cached = start.accounts.find(a => a.id === user.uid);
+      const legacy = start.accounts.find(a => a.email === (user.email ?? '').toLowerCase())
+        ?? start.accounts.find(a => a.id === start.sessionId);
+      const immediate: Account = {
+        id: user.uid,
+        name: user.displayName ?? cached?.name ?? legacy?.name ?? (user.email ?? '').split('@')[0],
+        email: user.email ?? '',
+        salt: '', passHash: '',
+        createdAt: user.metadata.creationTime ?? cached?.createdAt ?? new Date().toISOString(),
+        data: { ...defaultData(), ...(cached?.data ?? legacy?.data ?? {}) },
+        savedAt: cached?.savedAt ?? new Date().toISOString(),
+        photoURL: user.photoURL,
+        provider: user.providerData[0]?.providerId ?? 'password',
+      };
+      const alreadyShowing = accountRef.current?.id === user.uid;
+      if (!alreadyShowing) { showAccount(immediate); syncReminders(immediate.data); }
+      else {
+        // já estávamos mostrando o cache: só atualiza perfil/foto
+        const cur = accountRef.current!;
+        const merged = { ...cur, name: immediate.name, email: immediate.email,
+          photoURL: immediate.photoURL, provider: immediate.provider };
+        accountRef.current = merged; setAccount(merged);
+      }
+
+      // 3) nuvem em segundo plano: nunca bloqueia a abertura.
+      setSyncing(true);
+      const editsAtStart = editVersion.current;
+      try {
+        const cloud = await loadCloudData(user.uid);
+        if (!alive || accountRef.current?.id !== user.uid) return;
+        if (cloud) {
+          if (editVersion.current === editsAtStart) {
+            const cur = accountRef.current!;
+            const merged: Account = { ...cur, data: { ...defaultData(), ...cloud.data },
+              savedAt: new Date().toISOString() };
+            accountRef.current = merged; setAccount(merged);
+            setAccounts(prev => {
+              const next = prev.some(a => a.id === merged.id)
+                ? prev.map(a => (a.id === merged.id ? merged : a)) : [...prev, merged];
+              saveAccounts(next);
+              return next;
+            });
+            syncReminders(merged.data);
+          } else {
+            // editou enquanto sincronizava: a edição local vence e sobe
+            const cur = accountRef.current!;
+            await saveCloudData(cur.id, cur.data, { name: cur.name, email: cur.email });
+          }
+          setCloudStatus('saved');
+        } else {
+          // primeira vez na nuvem: migra cache/conta local antiga atrás
+          const cur = accountRef.current!;
+          await saveCloudData(cur.id, cur.data, { name: cur.name, email: cur.email });
+          if (alive && accountRef.current?.id === user.uid) setCloudStatus('saved');
+        }
+      } catch (e: any) {
+        if (alive && accountRef.current?.id === user.uid) {
+          setCloudStatus(String(e?.code ?? '').includes('permission-denied') ? 'denied' : 'offline');
+        }
+      } finally {
+        if (alive && accountRef.current?.id === user.uid) setSyncing(false);
+      }
+    });
+
+    // Rede de segurança: se o Auth travar sem cache, mostra o login em
+    // vez de spinner infinito (com cache o calendário já está na tela).
+    const fallback = setTimeout(() => {
+      if (alive && !authResolved.current && !accountRef.current) {
+        setScreen('login'); setReady(true);
+      }
+    }, 5000);
+
+    return () => { alive = false; clearTimeout(fallback); unsub(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Splash nativa some no primeiro conteúdo pronto (cache ou login).
+  useEffect(() => {
+    if (ready) SplashScreen.hideAsync().catch(() => {});
+  }, [ready]);
+
   const persist = useCallback(async (acc: Account) => {
+    editVersion.current += 1;
     const stamped = { ...acc, savedAt: new Date().toISOString() };
     setAccount(stamped);
     setAccounts(prev => {
@@ -472,12 +552,21 @@ export default function App() {
     if (patch.notif || patch.scaleId || patch.scaleStart || patch.hours) syncReminders(next.data);
   }, [account, persist]);
 
-  // clima
+  // clima: cache aparece na hora, previsão nova busca em paralelo atrás
   useEffect(() => {
     if (!account?.data.city) { setForecast([]); return; }
+    const city = account.data.city;
     let alive = true;
-    fetchForecast(account.data.city)
-      .then(f => { if (alive) { setForecast(f); setWxError(''); } })
+    let fresh = false;
+    loadCachedForecast(city).then(days => {
+      if (alive && !fresh && days.length) setForecast(days);
+    });
+    fetchForecast(city)
+      .then(f => {
+        fresh = true;
+        if (alive) { setForecast(f); setWxError(''); }
+        saveCachedForecast(city, f);
+      })
       .catch(() => { if (alive) setWxError('Não consegui buscar a previsão agora. Confira a internet e tente de novo.'); });
     return () => { alive = false; };
   }, [account?.data.city]);
@@ -524,7 +613,7 @@ export default function App() {
   const startTurn = (toY: number, toM: number, selectToday: boolean, fromY: number, fromM: number) => {
     const dir = (toY * 12 + toM) > (fromY * 12 + fromM) ? 1 : -1;
     update({ openMonth: `${toY}-${pad(toM + 1)}` });
-    if (reducedMotion || !pageW) {
+    if (reducedMotion || !pageW || !pageH) {
       // sem virada: deslize curto com fade
       monthAnim.setValue(28 * dir);
       monthFade.setValue(0.3);
@@ -540,12 +629,12 @@ export default function App() {
     if (selectToday) {
       // descrição do dia troca no meio da virada, sem fantasma
       if (midTimer.current) clearTimeout(midTimer.current);
-      midTimer.current = setTimeout(() => { setSelected(iso(new Date())); pulseHalo(); }, 620);
+      midTimer.current = setTimeout(() => { setSelected(iso(new Date())); pulseHalo(); }, 680);
     }
     Animated.timing(turnProgress, {
-      toValue: 1, duration: 1250,
+      toValue: 1, duration: 1350,
       easing: Easing.bezier(0.45, 0.02, 0.22, 1), // macio, pouso suave
-      useNativeDriver: false, // largura do recorte anima no driver JS
+      useNativeDriver: false, // geometria da dobra anima no driver JS
     }).start(({ finished }) => {
       if (!finished) return;
       setTurn(null);
@@ -664,6 +753,7 @@ export default function App() {
           <Text style={[styles.title, { color: pal.text }]}>Minha Escala</Text>
           <Text style={{ color: pal.muted, fontSize: 13 }}>
             Escala {sc.label} · desde {fmtBR(data.scaleStart)}
+            {syncing ? '  ·  ☁️ Sincronizando…' : ''}
           </Text>
         </View>
         <Pressable onPress={() => setScreen('settings')} hitSlop={10}
@@ -675,25 +765,10 @@ export default function App() {
       <LetterGreeting greeting={theme.greeting} pal={pal} />
 
       <View style={styles.circlesRow}>
-        {circles.map(c => {
-          const active = panel === c.id;
-          return (
-            <Pressable key={c.id} onPress={() => setPanel(active ? null : c.id)}
-              style={[styles.circle, {
-                backgroundColor: active ? pal.primary : pal.surface,
-                borderColor: active ? pal.primary : pal.border,
-              }]}>
-              <Text style={{ fontSize: 19 }}>{c.icon}</Text>
-              <Text style={{ color: active ? '#fff' : pal.text, fontWeight: '700', fontSize: 11 }}>{c.label}</Text>
-              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65}
-                style={[styles.circleSub, { color: active ? '#e6f2e9' : pal.muted }]}>{c.sub}</Text>
-              {!!c.sub2 && (
-                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}
-                  style={[styles.circleSub, { color: active ? '#e6f2e9' : pal.muted, fontWeight: '800' }]}>{c.sub2}</Text>
-              )}
-            </Pressable>
-          );
-        })}
+        {circles.map(c => (
+          <CircleButton key={c.id} c={c} active={panel === c.id} pal={pal} dark={dark}
+            onPress={() => setPanel(panel === c.id ? null : c.id)} />
+        ))}
       </View>
 
       <Panel open={panel !== null} pal={pal}>
@@ -706,8 +781,9 @@ export default function App() {
 
       <Animated.View
         onLayout={e => {
-          const w = Math.round(e.nativeEvent.layout.width);
-          if (w > 0 && Math.abs(w - pageW) > 1) setPageW(w);
+          const { width: w, height: h } = e.nativeEvent.layout;
+          if (w > 0 && Math.abs(w - pageW) > 0.5) setPageW(w);
+          if (h > 0 && Math.abs(h - pageH) > 0.5) setPageH(h);
         }}
         style={[styles.pageCard, {
           backgroundColor: pal.surface, borderColor: pal.border,
@@ -722,7 +798,7 @@ export default function App() {
             halo={halo} onSelectDay={selectDay} />
         </View>
         {turn && (
-          <TurnOverlay key={turn.key} turn={turn} pageW={pageW} pal={pal} data={data}
+          <TurnOverlay key={turn.key} turn={turn} pageW={pageW} pageH={pageH} pal={pal} data={data}
             wxByDate={wxByDate} selected={selected} progress={turnProgress} />
         )}
         {/* controles por cima da página: setas e botão Hoje */}

@@ -202,6 +202,22 @@ export const saveSession = (id: string | null) =>
 export const loadLastDark = async () => (await AsyncStorage.getItem(K_DARK)) === '1';
 export const saveLastDark = (v: boolean) => AsyncStorage.setItem(K_DARK, v ? '1' : '0');
 
+/** Abertura rápida: contas, sessão lembrada e modo escuro numa leitura só. */
+export async function loadStartup(): Promise<{ accounts: Account[]; sessionId: string | null; lastDark: boolean }> {
+  try {
+    const pairs = await AsyncStorage.multiGet([K_ACCOUNTS, K_SESSION, K_DARK]);
+    const map = new Map(pairs);
+    const raw = map.get(K_ACCOUNTS);
+    return {
+      accounts: raw ? JSON.parse(raw) : [],
+      sessionId: map.get(K_SESSION) ?? null,
+      lastDark: map.get(K_DARK) === '1',
+    };
+  } catch {
+    return { accounts: [], sessionId: null, lastDark: false };
+  }
+}
+
 export async function hashPassword(password: string, salt: string) {
   return Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, `${salt}:${password}`);
 }
@@ -235,6 +251,25 @@ export async function fetchForecast(city: City): Promise<DayWeather[]> {
     rain: j.daily.precipitation_probability_max?.[i] ?? 0,
   }));
 }
+// Previsão em cache: na abertura o calendário já mostra o clima da última
+// busca enquanto a previsão nova chega em segundo plano.
+const K_FORECAST = 'minha-escala:forecast';
+const forecastKey = (city: City) => `${city.lat.toFixed(3)},${city.lon.toFixed(3)}`;
+export async function loadCachedForecast(city: City): Promise<DayWeather[]> {
+  try {
+    const raw = await AsyncStorage.getItem(K_FORECAST);
+    if (!raw) return [];
+    const v = JSON.parse(raw);
+    if (v.key !== forecastKey(city) || !Array.isArray(v.days)) return [];
+    return v.days;
+  } catch { return []; }
+}
+export async function saveCachedForecast(city: City, days: DayWeather[]) {
+  try {
+    await AsyncStorage.setItem(K_FORECAST, JSON.stringify({ key: forecastKey(city), days, at: Date.now() }));
+  } catch {}
+}
+
 export const STATES: [string, string][] = [
   ['AC','Acre'],['AL','Alagoas'],['AP','Amapá'],['AM','Amazonas'],['BA','Bahia'],
   ['CE','Ceará'],['DF','Distrito Federal'],['ES','Espírito Santo'],['GO','Goiás'],

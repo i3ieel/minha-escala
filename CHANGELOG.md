@@ -1,0 +1,60 @@
+# Histórico de atualizações — Minha Escala
+
+Este é o campo dedicado às atualizações do aplicativo. Cada compilação recebe uma
+versão nova e entra aqui com o que mudou, evidenciando a evolução do projeto.
+
+**Regra de versão:** correções sobem o último número (1.0.0 → 1.0.1), novidades sobem
+o número do meio (1.0.0 → 1.1.0) e mudanças grandes sobem o primeiro (1.0.0 → 2.0.0).
+O APK de cada versão publicada fica na
+[página de versões](https://github.com/i3ieel/minha-escala/releases).
+
+---
+
+## [1.1.0] — em preparação (janeiro de 2027)
+
+Próxima compilação, já implementada e em verificação:
+
+- **Virada de página estilo livro** — a folha do mês dobra como página de livro,
+  com cantos atrasando, verso aparecendo e sombra acompanhando o movimento.
+- **Abertura rápida** — o aplicativo abre direto no calendário, sem tela de
+  carregamento, e sincroniza conta, dados e clima em segundo plano.
+- **Alinhamento dos dias** — corrigido o desalinhamento dos dias durante a virada
+  de mês; a página pousa exatamente no lugar, sem pulinho.
+- **Círculos que acendem** — Escala, Extras, Resumo, Horas e Clima ganham um anel
+  luminoso na cor de cada um quando o painel está aberto.
+- **Ícone novo** — sol dourado e lua sobre o calendário da escala (turnos dia e noite),
+  com a sequência 6 dias de trabalho e 3 de folga desenhada nos dias.
+
+## [1.0.0] — 17 de dezembro de 2026
+
+Primeira versão oficial para baixar:
+
+- **Login oficial com Google** — seletor de contas do Android, além de e-mail e senha,
+  criação de conta e recuperação de senha.
+- **Dados na nuvem** — escala, extras, horas, tema, cidade do clima e lembretes salvos
+  na conta (Firebase) e sincronizados automaticamente; sessão lembrada ao reabrir.
+- **Calendário completo da escala** — escalas 5x2, 6x1, 6x2, 6x3, 4x2, 2x2 e 12x36,
+  grade fixa de 42 dias, feriados nacionais automáticos e datas extras com selo "EXTRA".
+- **Círculos Escala, Extras, Resumo, Horas e Clima** — painéis suaves abaixo dos ícones;
+  mini-calendários e mini-relógios para escolher datas e horários sem digitar.
+- **Horas de trabalho** — entrada, saída (inclusive noturna) e pausa de almoço, janta
+  ou ceia, com horas líquidas por dia, semana e mês.
+- **Clima nas folgas** — previsão de 16 dias com todas as 5.571 cidades do Brasil
+  embutidas no aplicativo, instantâneas e offline.
+- **Temas festivos com cenário animado** — Natal, Ano Novo, Carnaval, Páscoa,
+  Festa Junina e Halloween, com modo escuro próprio de cada tema.
+- **Legenda sempre visível** ao lado do detalhe do dia, hoje sempre selecionado ao abrir
+  e saudação festiva animada letra a letra.
+- **Lembretes** na véspera do trabalho e da folga e **backup** exportável em JSON.
+- **Página oficial de download** publicada:
+  https://minha-escala.bieelsilva2020.workers.dev/
+
+### Rodadas de construção até a 1.0.0 (dezembro de 2026)
+
+- Primeira compilação nativa completa, sem cortes, a partir da versão web.
+- Correções de painéis, halo do dia selecionado e banner festivo.
+- Mini-calendários e mini-relógios nativos; pausas simplificadas.
+- Cidades do clima embutidas (fim da espera na busca).
+- Legenda fixa, hoje selecionado, cores de folga mais claras e cenários festivos animados.
+- Virada de página do mês e botão "Hoje" verde e dourado.
+- Login oficial com Google e dados na nuvem — testado e aprovado no aparelho.

@@ -1,51 +1,113 @@
-# Minha Escala — app nativo (React Native + Expo)
+<p align="center">
+  <img src="assets/icon.png" width="140" alt="Ícone do Minha Escala: sol e lua sobre um calendário de escala" />
+</p>
 
-Versão nativa Android do calendário de escala do Gabriel, completa, sem cortes
-em relação à versão web: login local, calendário 6×7 começando no domingo,
-escalas (5×2, 6×1, 6×2, 6×3, 4×2, 2×2, 12×36), feriados nacionais,
-datas extras neutras, Horas com pausa, Clima (Open-Meteo + IBGE),
-temas festivos com banner puxado, modo escuro, Configurações com
-Perfil e conta, backup exportar/importar e lembretes locais na véspera.
+<h1 align="center">Minha Escala</h1>
 
-- Nome: Minha Escala · slug: `minha-escala`
-- Pacote Android: `com.gabriel.minhasescala` · versão 1.0.0 (versionCode 1)
-- Expo SDK 58 · React Native 0.88 · TypeScript
-- Dados 100% offline no aparelho (AsyncStorage); internet só para clima.
+<p align="center">
+  Calendário de escala de trabalho para Android: veja de relance os dias de trabalho,
+  as folgas, os feriados, as horas e o clima dos dias de descanso.
+</p>
 
-## Estrutura
+<p align="center">
+  <a href="https://minha-escala.bieelsilva2020.workers.dev/"><strong>⬇️ Baixar grátis para Android</strong></a>
+  ·
+  <a href="https://github.com/i3ieel/minha-escala/releases">Versões no GitHub</a>
+  ·
+  <a href="CHANGELOG.md">Histórico de atualizações</a>
+</p>
 
-- `App.tsx` — telas e componentes (login, calendário, painéis, configurações)
-- `src/lib.ts` — temas, feriados, escalas, horas, contas, clima
-- `src/notifications.ts` — lembretes locais (expo-notifications)
-- `app.json` / `eas.json` — configuração do app e dos builds EAS
+---
 
-## Verificação feita
+## O que é
+
+O **Minha Escala** é um aplicativo Android feito para quem trabalha em escala de revezamento
+(5x2, 6x1, 6x2, 6x3, 4x2, 2x2, 12x36 e outras). Você informa a escala e a data de início
+uma única vez e o calendário pinta sozinho todos os dias de trabalho e de folga, mês a mês,
+ano a ano — sem precisar marcar dia por dia.
+
+## Funcionalidades
+
+- **Calendário da escala** — grade fixa de 42 dias, semana começando no domingo, dias de
+  trabalho e folga em cores claras e distintas, com virada de página ao trocar de mês.
+- **Escalas prontas** — 5x2, 6x1, 6x2, 6x3, 4x2, 2x2 e 12x36, com data de início editável
+  em mini-calendário (sem digitar datas).
+- **Feriados nacionais** — calculados automaticamente (fixos e móveis, como Carnaval e
+  Páscoa); feriado trabalhado em vermelho, nome do feriado no detalhe do dia.
+- **Datas extras** — marque dias especiais com selo "EXTRA", sem revelar se é trabalho ou folga.
+- **Resumo** — dias trabalhados, folgas e feriados trabalhados no mês e no ano.
+- **Horas** — entrada, saída (inclusive virando a noite) e pausa (almoço, janta ou ceia),
+  com horas líquidas por dia, semana e mês.
+- **Clima nas folgas** — previsão de 16 dias (Open-Meteo) para planejar o descanso,
+  com todas as cidades do Brasil embutidas no aplicativo, instantâneas e offline.
+- **Temas festivos** — Natal, Ano Novo, Carnaval, Páscoa, Festa Junina e Halloween mudam
+  cores e cenário automaticamente conforme a época, com modo escuro próprio de cada tema.
+- **Conta e nuvem** — login oficial com Google ou e-mail e senha (Firebase), sessão
+  lembrada, recuperação de senha e dados salvos na nuvem, sincronizados entre aparelhos.
+- **Lembretes** — aviso na véspera do trabalho e da folga, no horário que você escolher.
+- **Backup** — exportação e importação dos dados em arquivo JSON.
+- **Offline** — funciona sem internet (só o clima e a sincronização precisam de rede).
+
+<p align="center">
+  <img src="docs/login.png" width="260" alt="Tela de login do Minha Escala" />
+  <img src="docs/virada-de-pagina.png" width="260" alt="Virada de página do calendário" />
+</p>
+
+## Como baixar e instalar
+
+1. Abra a **[página oficial de download](https://minha-escala.bieelsilva2020.workers.dev/)**
+   ou a [página de versões do GitHub](https://github.com/i3ieel/minha-escala/releases)
+   e baixe o arquivo `Minha-Escala-vX.Y.Z.apk` mais recente.
+2. Toque no arquivo baixado para instalar. Se o Android pedir, permita a instalação
+   de aplicativos desta fonte (é o aviso normal para APK fora da Play Store).
+3. Abra o Minha Escala, entre com sua conta Google ou crie uma conta com e-mail e senha,
+   escolha sua escala e a data de início — pronto.
+
+Para atualizar, basta baixar a versão nova e instalar por cima: sua conta e seus dados
+são preservados.
+
+## Versões e atualizações
+
+Cada compilação do aplicativo recebe uma **versão nova**, evidenciando a evolução do projeto:
+
+- **Correções** sobem o último número (ex.: 1.0.0 → 1.0.1);
+- **Novidades** sobem o número do meio (ex.: 1.0.0 → 1.1.0);
+- **Mudanças grandes** sobem o primeiro número (ex.: 1.0.0 → 2.0.0).
+
+O que mudou em cada versão fica registrado no **[CHANGELOG.md](CHANGELOG.md)**, o campo
+dedicado às atualizações, e cada versão publicada tem seu APK na
+[página de versões](https://github.com/i3ieel/minha-escala/releases).
+
+| Versão | Estado | Destaques |
+|---|---|---|
+| **1.1.0** | Em preparação | Virada de página estilo livro, abertura rápida, alinhamento dos dias, círculos que acendem, ícone novo (sol e lua) |
+| **1.0.0** | Atual para baixar | Login oficial com Google, dados na nuvem, calendário completo da escala |
+
+## Tecnologia
+
+- [React Native](https://reactnative.dev/) + [Expo](https://expo.dev/) (TypeScript)
+- [Firebase](https://firebase.google.com/) Authentication + Cloud Firestore (plano gratuito)
+- Login Google nativo (`@react-native-google-signin/google-signin`)
+- Clima: [Open-Meteo](https://open-meteo.com/) · Cidades: base do IBGE embutida
+- Compilação Android via EAS Build, automatizada pelo GitHub Actions
+
+## Desenvolvimento
 
 ```bash
 npm install
-npx tsc --noEmit        # ok, sem erros
-npx expo-doctor         # 20/20 checks
-npx expo export --platform android   # bundle gerado com sucesso
+npx tsc --noEmit      # verificação de tipos
+npx expo start        # servidor de desenvolvimento
 ```
 
-Não foi testado em aparelho/emulador Android neste ambiente; o primeiro
-teste real é instalar o APK gerado pelo EAS.
+A compilação do APK é feita na nuvem (EAS) a cada envio para a branch `main`,
+pelo fluxo em `.github/workflows/build-android.yml`.
 
-## Gerar o APK no EAS (nuvem, sem computador)
+## Privacidade
 
-Pré-requisitos do Gabriel (só pelo celular, guiado passo a passo):
-1. Conta gratuita no GitHub (github.com) para guardar o código.
-2. Conta gratuita no Expo (expo.dev) para compilar no EAS.
+Os dados da sua escala ficam na sua conta (Firebase), acessíveis somente por você
+(regras do Firestore: cada usuário lê e escreve apenas o próprio registro).
+O aplicativo não vende nem compartilha dados pessoais.
 
-Depois, com o código no GitHub e o projeto ligado ao Expo:
+---
 
-```bash
-npx eas-cli@latest login
-npx eas-cli@latest build:configure   # cria o projectId no app.json
-npx eas-cli@latest build --platform android --profile preview
-```
-
-O perfil `preview` gera um **APK** instalável direto no celular.
-O perfil `production` gera **AAB** para a Play Store.
-Na primeira build o EAS cria e guarda a chave de assinatura Android —
-ela fica na conta Expo do Gabriel e deve ser mantida para atualizações.
+Feito com carinho para quem vive de escala. ☀️🌙
