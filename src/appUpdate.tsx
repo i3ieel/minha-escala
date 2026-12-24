@@ -1,5 +1,5 @@
 // Atualização dentro do aplicativo (fluxo aprovado na prévia
-// atualizacao-fluxo-v2): quando uma versão nova é lançada na J3 Store,
+// atualizacao-fluxo-v2): quando uma versão nova é lançada no GitHub,
 // aparece um card pequeno animado avisando; SÓ o botão Visualizar abre
 // o card de informações (com o aviso de que não atualizar pode causar
 // mau funcionamento); Atualizar agora baixa o APK de verdade, com a
@@ -24,14 +24,19 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as IntentLauncher from 'expo-intent-launcher';
+import * as Notifications from 'expo-notifications';
+import * as BackgroundTask from 'expo-background-task';
+import * as TaskManager from 'expo-task-manager';
 import type { Palette } from './lib';
 import appConfig from '../app.json';
 
 const GOLD = '#f2b705';
 const GREEN = '#1e7d46';
 const DIM = 'rgba(3, 18, 12, 0.55)';
-const STORE_UPDATE_URL =
-  'https://j3store.bieelsilva2020.workers.dev/api/app-update?app=minha-escala';
+const GITHUB_LATEST_RELEASE_URL =
+  'https://api.github.com/repos/i3ieel/minha-escala/releases/latest';
+const NOTIFIED_KEY = 'minha-escala:update-notified-version';
+const UPDATE_TASK = 'minha-escala-verificar-atualizacao';
 const DISMISSED_KEY = 'minha-escala:update-dismissed-version';
 const CURRENT_VERSION: string = appConfig.expo.version;
 const CURRENT_CODE: number = appConfig.expo.android.versionCode;
@@ -39,8 +44,7 @@ const PACKAGE_NAME: string = appConfig.expo.android.package;
 // O APK só pode vir dos endereços oficiais do projeto.
 const ALLOWED_APK_HOSTS = new Set([
   'github.com',
-  'j3store.bieelsilva2020.workers.dev',
-  'minha-escala.bieelsilva2020.workers.dev',
+  
 ]);
 
 export interface AppUpdateInfo {
@@ -68,37 +72,27 @@ const isNewerVersion = (candidate: string, current: string): boolean => {
   return false;
 };
 
-/** Só aceita lançamento completo e coerente; o resto é ignorado. */
-function validateUpdate(raw: any): AppUpdateInfo | null {
-  const u = raw && typeof raw === 'object' ? (raw.update ?? raw) : null;
-  if (!u || typeof u !== 'object') return null;
-  const version = typeof u.version === 'string' ? u.version.trim() : '';
+/** Só aceita release oficial completa do GitHub; o resto é ignorado. */
+function validateGithubRelease(raw: any): AppUpdateInfo | null {
+  if (!raw || raw.draft || raw.prerelease) return null;
+  const tag = typeof raw.tag_name === 'string' ? raw.tag_name.trim() : '';
+  const version = tag.replace(/^v/i, '');
   if (!parseVersion(version) || !isNewerVersion(version, CURRENT_VERSION)) return null;
-  const versionCode =
-    Number.isInteger(u.versionCode) && u.versionCode > 0 ? u.versionCode : null;
-  if (versionCode !== null && versionCode <= CURRENT_CODE) return null;
-  const apkUrl = typeof u.apkUrl === 'string' ? u.apkUrl.trim() : '';
+  const assets = Array.isArray(raw.assets) ? raw.assets : [];
+  const apk = assets.find((a: any) => a?.name === 'Minha-Escala.apk')
+    ?? assets.find((a: any) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.apk'));
+  const apkUrl = typeof apk?.browser_download_url === 'string' ? apk.browser_download_url : '';
   let parsed: URL;
-  try {
-    parsed = new URL(apkUrl);
-  } catch {
-    return null;
-  }
+  try { parsed = new URL(apkUrl); } catch { return null; }
   if (parsed.protocol !== 'https:' || !ALLOWED_APK_HOSTS.has(parsed.hostname)) return null;
   if (!parsed.pathname.toLowerCase().endsWith('.apk')) return null;
-  const sizeBytes =
-    Number.isInteger(u.sizeBytes) && u.sizeBytes > 0 ? u.sizeBytes : null;
-  const releasedAt =
-    typeof u.releasedAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(u.releasedAt)
-      ? u.releasedAt
-      : null;
-  const changes = Array.isArray(u.changes)
-    ? u.changes
-        .filter((c: any) => typeof c === 'string' && c.trim().length > 0)
-        .map((c: string) => c.trim().slice(0, 160))
-        .slice(0, 8)
+  const sizeBytes = Number.isInteger(apk?.size) && apk.size > 0 ? apk.size : null;
+  const releasedAt = typeof raw.published_at === 'string' ? raw.published_at.slice(0, 10) : null;
+  const changes = typeof raw.body === 'string'
+    ? raw.body.split(/\r?\n/).map((l: string) => l.replace(/^[-*#\s]+/, '').trim())
+        .filter((l: string) => l.length > 2).slice(0, 8).map((l: string) => l.slice(0, 160))
     : [];
-  return { version, versionCode, releasedAt, sizeBytes, changes, apkUrl };
+  return { version, versionCode: null, releasedAt, sizeBytes, changes, apkUrl };
 }
 
 const fmtMB = (bytes: number): string => {
@@ -110,12 +104,11 @@ const fmtDate = (isoDate: string): string => {
   return `${d}/${m}/${y}`;
 };
 
-// Consulta reaproveitada por 30 min: voltar das Configurações não
-// refaz a pergunta à loja nem faz o card piscar.
+// Consulta reaproveitada por 30 min (verificação manual força nova).
 let cachedCheck: { at: number; update: AppUpdateInfo | null } | null = null;
 
-async function checkStoreForUpdate(): Promise<AppUpdateInfo | null> {
-  if (cachedCheck && Date.now() - cachedCheck.at < 30 * 60 * 1000) {
+export async function checkGithubForUpdate(force = false): Promise<AppUpdateInfo | null> {
+  if (!force && cachedCheck && Date.now() - cachedCheck.at < 30 * 60 * 1000) {
     return cachedCheck.update;
   }
   let update: AppUpdateInfo | null = null;
@@ -123,19 +116,108 @@ async function checkStoreForUpdate(): Promise<AppUpdateInfo | null> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
     try {
-      const res = await fetch(STORE_UPDATE_URL, {
-        headers: { accept: 'application/json' },
+      const res = await fetch(GITHUB_LATEST_RELEASE_URL, {
+        headers: { accept: 'application/vnd.github+json', 'user-agent': 'Minha-Escala-App' },
         signal: controller.signal,
       });
-      if (res.ok) update = validateUpdate(await res.json().catch(() => null));
-    } finally {
-      clearTimeout(timer);
-    }
-  } catch {
-    update = null; // sem internet ou loja fora do ar: silêncio, sem card
-  }
+      if (res.ok) update = validateGithubRelease(await res.json().catch(() => null));
+    } finally { clearTimeout(timer); }
+  } catch { update = null; }
   cachedCheck = { at: Date.now(), update };
   return update;
+}
+
+export const CURRENT_APP_VERSION = CURRENT_VERSION;
+
+// Aviso na barra de notificações, uma vez por versão (permissão pedida
+// uma vez quando há atualização; em segundo plano só se já permitida).
+export async function notifyUpdateAvailable(update: AppUpdateInfo, askPermission: boolean) {
+  try {
+    const dismissed = await AsyncStorage.getItem(DISMISSED_KEY).catch(() => null);
+    if (dismissed === update.version) return;
+    const notified = await AsyncStorage.getItem(NOTIFIED_KEY).catch(() => null);
+    if (notified === update.version) return;
+    if (Platform.OS === 'android') {
+      await Notifications.setNotificationChannelAsync('atualizacoes', {
+        name: 'Atualizações do aplicativo',
+        importance: Notifications.AndroidImportance.HIGH,
+      });
+    }
+    let status = (await Notifications.getPermissionsAsync()).status;
+    if (status !== 'granted' && askPermission) {
+      status = (await Notifications.requestPermissionsAsync()).status;
+    }
+    if (status !== 'granted') return;
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: 'Nova versão do Minha Escala disponível',
+        body: `Versão ${update.version} — toque para ver e atualizar dentro do aplicativo.`,
+        data: { type: 'app-update', version: update.version },
+      },
+      trigger: { channelId: 'atualizacoes' } as any,
+    });
+    await AsyncStorage.setItem(NOTIFIED_KEY, update.version).catch(() => {});
+  } catch {}
+}
+
+// Verificação em segundo plano (o Android decide o momento exato).
+try {
+  TaskManager.defineTask(UPDATE_TASK, async () => {
+    try {
+      const found = await checkGithubForUpdate(true);
+      if (found) await notifyUpdateAvailable(found, false);
+      return BackgroundTask.BackgroundTaskResult.Success;
+    } catch {
+      return BackgroundTask.BackgroundTaskResult.Failed;
+    }
+  });
+} catch {}
+export async function registerUpdateBackgroundCheck() {
+  try {
+    const status = await BackgroundTask.getStatusAsync();
+    if (status === BackgroundTask.BackgroundTaskStatus.Available) {
+      await BackgroundTask.registerTaskAsync(UPDATE_TASK, { minimumInterval: 12 * 60 });
+    }
+  } catch {}
+}
+
+// Ponte Configurações -> fluxo de cards (item visível da versão).
+let openUpdateListener: (() => void) | null = null;
+export function requestUpdateFlowOpen() { openUpdateListener?.(); }
+
+export function UpdateSettingsItem({ pal, dark }: { pal: Palette; dark: boolean }) {
+  const [status, setStatus] = useState<'checking' | 'latest' | 'available' | 'offline'>('checking');
+  const [found, setFound] = useState<AppUpdateInfo | null>(null);
+  const check = useCallback(async (force: boolean) => {
+    setStatus('checking');
+    const u = await checkGithubForUpdate(force);
+    setFound(u);
+    setStatus(u ? 'available' : 'latest');
+    if (u) notifyUpdateAvailable(u, true);
+  }, []);
+  useEffect(() => { check(false); }, [check]);
+  return (
+    <View style={{ backgroundColor: pal.surface, borderColor: pal.border, borderWidth: 1,
+      borderRadius: 18, padding: 16, marginBottom: 10 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <Text style={{ fontSize: 22 }}>⬆️</Text>
+        <View style={{ flex: 1, flexShrink: 1 }}>
+          <Text style={{ color: pal.text, fontWeight: '700', fontSize: 16 }}>Atualização do aplicativo</Text>
+          <Text style={{ color: pal.muted, fontSize: 13, marginTop: 2 }}>
+            {status === 'checking' ? `Versão ${CURRENT_VERSION} · verificando no GitHub…`
+              : status === 'available' && found ? `Versão ${CURRENT_VERSION} · nova versão ${found.version} disponível`
+              : `Versão ${CURRENT_VERSION} · você está na versão mais recente`}
+          </Text>
+        </View>
+      </View>
+      <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+        <UpdateButton label="Verificar agora" pal={pal} dark={dark} onPress={() => check(true)} />
+        {status === 'available' && (
+          <UpdateButton label="Visualizar" primary pal={pal} dark={dark} onPress={requestUpdateFlowOpen} />
+        )}
+      </View>
+    </View>
+  );
 }
 
 function UpdateButton({ label, onPress, primary, pal, dark, disabled }: {
@@ -291,8 +373,10 @@ export function AppUpdateFlow({ pal, dark, reducedMotion, enabled }: {
     if (!enabled || checkedRef.current || Platform.OS !== 'android') return;
     checkedRef.current = true;
     const timer = setTimeout(async () => {
-      const found = await checkStoreForUpdate();
+      registerUpdateBackgroundCheck();
+      const found = await checkGithubForUpdate();
       if (!aliveRef.current || !found) return;
+      notifyUpdateAvailable(found, true);
       const dismissed = await AsyncStorage.getItem(DISMISSED_KEY).catch(() => null);
       if (!aliveRef.current || dismissed === found.version) return;
       setUpdate(found);
@@ -302,6 +386,24 @@ export function AppUpdateFlow({ pal, dark, reducedMotion, enabled }: {
   }, [enabled]);
 
   useEffect(() => () => { aliveRef.current = false; }, []);
+
+  // Toque na notificação ou botão Visualizar das Configurações abre o card.
+  useEffect(() => {
+    const open = async () => {
+      const found = await checkGithubForUpdate(true);
+      if (!aliveRef.current || !found) return;
+      setUpdate(found);
+      setStage('info');
+    };
+    openUpdateListener = open;
+    const sub = Notifications.addNotificationResponseReceivedListener(resp => {
+      if (resp.notification.request.content.data?.type === 'app-update') open();
+    });
+    Notifications.getLastNotificationResponseAsync().then(resp => {
+      if (resp?.notification.request.content.data?.type === 'app-update') open();
+    }).catch(() => {});
+    return () => { sub.remove(); if (openUpdateListener === open) openUpdateListener = null; };
+  }, []);
 
   const dismissVersion = useCallback(async () => {
     if (update) {

@@ -13,12 +13,11 @@
     },
     "android": {
       "package": "com.gabriel.minhasescala",
-      "versionCode": 3,
+      "versionCode": 4,
       "adaptiveIcon": {
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
-        "backgroundColor": "#063d2e",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
+        "backgroundColor": "#063d2e"
       },
       "permissions": [
         "android.permission.ACCESS_COARSE_LOCATION",
@@ -55,7 +54,14 @@
         }
       ],
       "@react-native-community/datetimepicker",
-      "@react-native-google-signin/google-signin"
+      "@react-native-google-signin/google-signin",
+      "expo-background-task",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "O Minha Escala usa uma foto da sua galeria como fundo do aplicativo, se você escolher."
+        }
+      ]
     ],
     "owner": "i3ieels-team",
     "extra": {

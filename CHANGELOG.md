@@ -23,7 +23,7 @@ Próxima compilação, já implementada e em verificação:
   luminoso na cor de cada um quando o painel está aberto.
 - **Ícone novo** — sol dourado e lua sobre o calendário da escala (turnos dia e noite),
   com a sequência 6 dias de trabalho e 3 de folga desenhada nos dias.
-- **Tutorial guiado completo (10 passos)** — tela escurece e destaca em
+- **Tutorial guiado completo (16 passos)** — tela escurece e destaca em
   dourado pulsante exatamente a parte explicada, com etiqueta “Você está
   vendo”, cartão animado e texto curto: calendário, Escala, cores, setas/Hoje,
   Extras, Resumo, Horas, Clima, legenda/detalhe e Configurações. Aparece ao
@@ -35,7 +35,7 @@ Próxima compilação, já implementada e em verificação:
 - **Animações em tudo** — telas, menus, painéis, cards, login e troca de
   tema/modo escuro com fade/deslize/escala suaves, padrão para futuras telas.
 - **Atualização dentro do aplicativo** — quando uma versão nova é lançada
-  na J3 Store, um card pequeno animado avisa no próprio aplicativo.
+  no GitHub (versões/releases), um card pequeno animado avisa no próprio aplicativo.
   Tocando em **Visualizar**, aparecem as informações da atualização e o
   aviso de que não atualizar pode causar mau funcionamento; em
   **Atualizar agora**, o download acontece ali mesmo, com a barrinha
@@ -46,6 +46,13 @@ Próxima compilação, já implementada e em verificação:
   dispensa aquela versão (ela não volta a avisar; só uma ainda mais
   nova avisa). Conta e dados são mantidos, sem precisar ir ao site ou
   ao GitHub para atualizar.
+- **Aviso de nova versão** — além do card no aplicativo, uma notificação
+  na barra do Android avisa da versão nova (permissão pedida uma vez;
+  verificação em segundo plano), e Configurações mostra a versão atual
+  com botão **Verificar agora**.
+- **Fundo com sua foto** — em Tema e personalização, escolha fundo do
+  tema ou uma foto da galeria, com véu ajustável para manter a leitura;
+  os temas continuam valendo nas cores.
 - **Loja do Gabriel** — o site de download virou uma loja de aplicativos com busca,
   avaliações e comentários com login Google.
 

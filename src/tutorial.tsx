@@ -11,16 +11,22 @@ export interface TutorialRect { x: number; y: number; width: number; height: num
 export interface TutorialWelcome { name: string; isNew: boolean }
 
 export const TUTORIAL_STEPS = [
-  { target: 'Calendário principal', title: 'Seu mês de trabalho', text: 'Aqui você vê o mês inteiro: dias de trabalho, folgas e feriados, tudo de uma vez.', placement: 'bottom' as const },
-  { target: 'Círculo Escala', title: 'Configure sua escala', text: 'Toque em Escala e escolha o formato (5×2, 6×3, 12×36…) e o primeiro dia de trabalho. O app calcula todos os meses sozinho.', placement: 'bottom' as const },
-  { target: 'Dias do calendário', title: 'O que cada cor significa', text: 'Verde forte: trabalho. Verde suave: folga. Vermelho: feriado. Selo EXTRA: data que você marcou. Toque num dia para ver os detalhes dele.', placement: 'bottom' as const },
-  { target: 'Setas e botão Hoje', title: 'Trocar de mês', text: 'Use as setas ‹ › para ir e voltar nos meses. O botão Hoje traz você de volta ao mês atual.', placement: 'bottom' as const },
-  { target: 'Círculo Extras', title: 'Datas extras', text: 'Em Extras você marca datas especiais suas. Elas ganham o selo EXTRA, sem revelar se é trabalho ou folga.', placement: 'bottom' as const },
-  { target: 'Círculo Resumo', title: 'Resumo do mês e do ano', text: 'Em Resumo você confere quantos dias trabalhou, quantas folgas teve e os feriados trabalhados.', placement: 'bottom' as const },
-  { target: 'Círculo Horas', title: 'Suas horas', text: 'Em Horas informe entrada, saída e pausa. O app mostra as horas líquidas por dia, semana e mês.', placement: 'bottom' as const },
-  { target: 'Círculo Clima', title: 'Tempo nas folgas', text: 'Em Clima escolha sua cidade e veja a previsão dos próximos 16 dias, com destaque para suas folgas.', placement: 'bottom' as const },
-  { target: 'Legenda e detalhe do dia', title: 'Detalhes do dia', text: 'Aqui embaixo ficam a legenda das cores e os detalhes do dia selecionado: escala, feriado, extra e clima.', placement: 'top' as const },
-  { target: 'Engrenagem de Configurações', title: 'Configurações', text: 'Na engrenagem ficam perfil e conta, temas e modo escuro, lembretes na véspera e o “Como usar” para rever este tutorial.', placement: 'bottom' as const },
+  { action: 'welcome', target: '', title: 'Boas-vindas', text: 'Vou te mostrar o Minha Escala rapidinho, abrindo cada parte para você ver de verdade. Pode pular quando quiser.', placement: 'center' as const },
+  { action: 'calendar', target: 'Calendário principal', title: 'Seu mês de trabalho', text: 'Aqui você vê o mês inteiro: dias de trabalho, folgas e feriados, tudo de uma vez.', placement: 'auto' as const },
+  { action: 'panel:escala', target: 'Painel Escala aberto', title: 'Configure sua escala', text: 'Este painel abriu sozinho no tutorial. Aqui você escolhe o formato (5×2, 6×3, 12×36…) e o primeiro dia de trabalho.', placement: 'auto' as const },
+  { action: 'colors', target: 'Dias do calendário', title: 'O que cada cor significa', text: 'Verde forte: trabalho. Verde suave: folga. Vermelho: feriado. Selo EXTRA: data que você marcou. Toque num dia para ver os detalhes.', placement: 'auto' as const },
+  { action: 'month', target: 'Setas e botão Hoje', title: 'Trocar de mês', text: 'Use as setas ‹ › para ir e voltar nos meses. O botão Hoje traz você de volta ao mês atual.', placement: 'auto' as const },
+  { action: 'panel:extras', target: 'Painel Extras aberto', title: 'Datas extras', text: 'Em Extras você marca datas especiais suas. Elas ganham o selo EXTRA, sem revelar se é trabalho ou folga.', placement: 'auto' as const },
+  { action: 'panel:resumo', target: 'Painel Resumo aberto', title: 'Resumo do mês e do ano', text: 'Em Resumo você confere quantos dias trabalhou, quantas folgas teve e os feriados trabalhados.', placement: 'auto' as const },
+  { action: 'panel:horas', target: 'Painel Horas aberto', title: 'Suas horas', text: 'Em Horas informe entrada, saída e pausa. O app mostra as horas líquidas por dia, semana e mês.', placement: 'auto' as const },
+  { action: 'panel:clima', target: 'Painel Clima aberto', title: 'Tempo nas folgas', text: 'Em Clima escolha sua cidade e veja a previsão dos próximos 16 dias, com destaque para suas folgas.', placement: 'auto' as const },
+  { action: 'legend', target: 'Legenda e detalhe do dia', title: 'Detalhes do dia', text: 'Aqui ficam a legenda das cores e os detalhes do dia selecionado: escala, feriado, extra e clima.', placement: 'auto' as const },
+  { action: 'gear', target: 'Engrenagem de Configurações', title: 'Configurações', text: 'Na engrenagem ficam perfil, tema e fundo, lembretes, atualização do aplicativo e o Como usar. Vou abrir para você ver.', placement: 'auto' as const },
+  { action: 'settings:profile', target: 'Card Perfil e conta', title: 'Perfil e conta', text: 'Aqui ficam suas informações, backup dos dados e a opção de sair ou apagar a conta.', placement: 'auto' as const },
+  { action: 'settings:theme', target: 'Card Tema e personalização', title: 'Tema e fundo', text: 'Aqui você troca o tema, liga o modo escuro e escolhe fundo do tema ou uma foto da sua galeria.', placement: 'auto' as const },
+  { action: 'settings:notif', target: 'Card Lembretes', title: 'Lembretes', text: 'Aqui você liga o aviso na véspera, dizendo se amanhã é trabalho ou folga, no horário que escolher.', placement: 'auto' as const },
+  { action: 'settings:update', target: 'Card Atualização do aplicativo', title: 'Atualização do aplicativo', text: 'Aqui você vê sua versão e verifica se saiu uma nova. Quando sair, o app também avisa no card e na barra de notificações.', placement: 'auto' as const },
+  { action: 'settings:tutorial', target: 'Card Como usar', title: 'Rever quando quiser', text: 'Neste card você revê este tutorial a qualquer momento. Pronto: sua escala está organizada!', placement: 'auto' as const },
 ];
 
 const GOLD = '#f2b705';
@@ -41,17 +47,17 @@ export function TutorialOverlay({ step, rect, pal, dark, reducedMotion, welcome,
   useEffect(() => {
     fade.setValue(0); rise.setValue(reducedMotion ? 0 : 26); scale.setValue(reducedMotion ? 1 : 0.96);
     Animated.parallel([
-      Animated.timing(fade, { toValue: 1, duration: reducedMotion ? 1 : 320, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-      Animated.timing(rise, { toValue: 0, duration: reducedMotion ? 1 : 520, easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: true }),
-      Animated.timing(scale, { toValue: 1, duration: reducedMotion ? 1 : 520, easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: true }),
+      Animated.timing(fade, { toValue: 1, duration: reducedMotion ? 1 : 180, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
+      Animated.timing(rise, { toValue: 0, duration: reducedMotion ? 1 : 260, easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: true }),
+      Animated.timing(scale, { toValue: 1, duration: reducedMotion ? 1 : 260, easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: true }),
     ]).start();
   }, [step, fade, rise, scale, reducedMotion]);
 
   useEffect(() => {
     if (reducedMotion) return;
     const loop = Animated.loop(Animated.sequence([
-      Animated.timing(pulse, { toValue: 1, duration: 750, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }),
-      Animated.timing(pulse, { toValue: 0, duration: 750, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }),
+      Animated.timing(pulse, { toValue: 1, duration: 650, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }),
+      Animated.timing(pulse, { toValue: 0, duration: 650, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }),
     ]));
     loop.start(); return () => loop.stop();
   }, [pulse, reducedMotion]);
@@ -68,15 +74,15 @@ export function TutorialOverlay({ step, rect, pal, dark, reducedMotion, welcome,
         : 'Sua conta foi conectada de novo e seus dados continuam salvos. Vou recapitular rapidinho como o Minha Escala funciona — pode pular quando quiser.')
     : info.text;
 
-  const hole = rect ? {
+  const hole = rect && step > 0 ? {
     x: Math.max(4, rect.x - 6), y: Math.max(4, rect.y - 6),
     width: Math.min(W - 8, rect.width + 12), height: rect.height + 12,
   } : null;
   const estCardH = cardH > 0 ? cardH : 300;
   const clampTop = (top: number) => Math.min(Math.max(top, 20), Math.max(20, H - estCardH - 20));
   const cardTop = !hole ? clampTop((H - estCardH) / 2)
-    : info.placement === 'top' ? clampTop(hole.y - estCardH - 18)
-    : clampTop(H - estCardH - 20);
+    : hole.y + hole.height / 2 > H / 2 ? clampTop(Math.max(20, hole.y - estCardH - 18))
+    : clampTop(Math.min(H - estCardH - 20, hole.y + hole.height + 18));
   const labelTop = hole ? (hole.y > 56 ? hole.y - 40 : hole.y + hole.height + 10) : 24;
 
   return (
@@ -117,7 +123,7 @@ export function TutorialOverlay({ step, rect, pal, dark, reducedMotion, welcome,
           transform: [{ translateY: rise }, { scale }],
         }}>
         <Text style={{ color: pal.primary, fontWeight: '900', fontSize: 13, letterSpacing: 0.4 }}>
-          PASSO {step + 1} DE {TUTORIAL_STEPS.length} · {info.target.toUpperCase()}
+          PASSO {step + 1} DE {TUTORIAL_STEPS.length}{info.target ? ` · ${info.target.toUpperCase()}` : ''}
         </Text>
         <Text style={{ color: dark ? '#ffffff' : '#0c2b20', fontWeight: '900', fontSize: 25, marginTop: 5 }}>{title}</Text>
         <ScrollView style={{ flexShrink: 1, marginTop: 8 }} showsVerticalScrollIndicator={false} nestedScrollEnabled>
