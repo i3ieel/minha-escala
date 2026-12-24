@@ -22,6 +22,7 @@ import {
   fetchForecast, fmtBR, fmtDateLong, fmtHours, geocodeCity,
   holidayName, iso, loadCachedForecast, loadStartup, pad,
   parseISO, resolveTheme, reverseCity, saveAccounts, saveCachedForecast, saveLastDark, saveSession,
+  saveTutorialSeenThisInstall, stripLegacyTutorialSeen,
   scaleById, shiftMinutes, themeById, toMin, weatherLabel,
 } from './src/lib';
 import { syncReminders } from './src/notifications';
@@ -31,6 +32,8 @@ import {
 } from './src/firebase';
 import { AnimatedBackground, LetterGreeting } from './src/scenery';
 import { TurnOverlay } from './src/pageTurn';
+import { TutorialOverlay, TutorialRect } from './src/tutorial';
+import { AppUpdateFlow } from './src/appUpdate';
 import Svg, { Path } from 'react-native-svg';
 
 type Screen = 'login' | 'calendar' | 'settings' | 'profile' | 'theme' | 'notif';
@@ -361,6 +364,22 @@ export default function App() {
   const scaleFade = useRef(new Animated.Value(1)).current;
   const prevScale = useRef<string | null>(null);
   const halo = useRef(new Animated.Value(1)).current;
+  // Tutorial guiado (prévia aprovada): passo atual, recorte medido do
+  // elemento real e referências dos alvos de cada passo.
+  const [tutorialStep, setTutorialStep] = useState<number | null>(null);
+  const [tutorialRect, setTutorialRect] = useState<TutorialRect | null>(null);
+  const tutorialAutoShown = useRef(false);
+  // "Já visto" do tutorial é SÓ desta instalação (AsyncStorage local):
+  // null = ainda lendo o aparelho; false = primeira instalação ou
+  // reinstalação (mostrar, com Pular); true = já visto nesta instalação
+  // ou atualização de uma instalação que já existia (não mostrar).
+  // A nuvem/conta nunca suprime: apagar e instalar de novo mostra outra vez.
+  const [tutorialSeenThisInstall, setTutorialSeenThisInstall] = useState<boolean | null>(null);
+  const scrollRef = useRef<any>(null);
+  const escalaCircleRef = useRef<any>(null);
+  const calendarCardRef = useRef<any>(null);
+  const circlesRowRef = useRef<any>(null);
+  const gearRef = useRef<any>(null);
 
   const data: UserData = account
     ? { ...account.data, hours: { ...account.data.hours, pauseType: effectivePauseType(account.data.hours.pauseType) } }
@@ -409,6 +428,19 @@ export default function App() {
     localPromise.then(start => {
       if (!alive) return;
       local = start;
+      // Regra do tutorial, decidida só pelo aparelho, antes de qualquer
+      // login/sincronização criar cache novo:
+      // - já visto nesta instalação: não mostra (atualização preserva);
+      // - instalação que já existia sem a marca (atualizou para a versão
+      //   com tutorial): grava a marca em silêncio e não mostra;
+      // - nada guardado (primeira instalação ou reinstalação): mostra
+      //   ao entrar, mesmo que a conta/nuvem já conheça o tutorial.
+      if (start.tutorialSeenThisInstall || start.hadExistingInstall) {
+        if (!start.tutorialSeenThisInstall) saveTutorialSeenThisInstall();
+        setTutorialSeenThisInstall(true);
+      } else {
+        setTutorialSeenThisInstall(false);
+      }
       setAccounts(start.accounts);
       setLoginDark(start.lastDark);
       const cached = start.sessionId
@@ -428,7 +460,8 @@ export default function App() {
       if (!user) {
         // sem sessão (ou expirada/revogada): login, sem calendário
         accountRef.current = null;
-        setAccount(null); setSyncing(false); setScreen('login'); setReady(true);
+        setAccount(null); setSyncing(false);
+        setScreen('login'); setReady(true);
         saveSession(null);
         return;
       }
@@ -479,16 +512,20 @@ export default function App() {
             });
             syncReminders(merged.data);
           } else {
-            // editou enquanto sincronizava: a edição local vence e sobe
+            // editou enquanto sincronizava: a edição local vence e sobe.
             const cur = accountRef.current!;
             await saveCloudData(cur.id, cur.data, { name: cur.name, email: cur.email });
           }
-          setCloudStatus('saved');
+          if (alive && accountRef.current?.id === user.uid) {
+            setCloudStatus('saved');
+          }
         } else {
           // primeira vez na nuvem: migra cache/conta local antiga atrás
           const cur = accountRef.current!;
           await saveCloudData(cur.id, cur.data, { name: cur.name, email: cur.email });
-          if (alive && accountRef.current?.id === user.uid) setCloudStatus('saved');
+          if (alive && accountRef.current?.id === user.uid) {
+            setCloudStatus('saved');
+          }
         }
       } catch (e: any) {
         if (alive && accountRef.current?.id === user.uid) {
@@ -551,6 +588,58 @@ export default function App() {
     persist(next);
     if (patch.notif || patch.scaleId || patch.scaleStart || patch.hours) syncReminders(next.data);
   }, [account, persist]);
+
+  const measureTutorialTarget = useCallback((step: number) => {
+    const target = [escalaCircleRef, calendarCardRef, circlesRowRef, gearRef][step]?.current;
+    if (!target) { setTutorialRect(null); return; }
+    target.measureInWindow((x: number, y: number, width: number, height: number) => {
+      if (width > 0 && height > 0) setTutorialRect({ x, y, width, height });
+    });
+  }, []);
+
+  const openTutorial = useCallback(() => {
+    setPanel(null);
+    setScreen('calendar');
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+    setTutorialRect(null);
+    setTutorialStep(0);
+    setTimeout(() => measureTutorialTarget(0), 380);
+  }, [measureTutorialTarget]);
+
+  // Concluir ou Pular encerra e grava "já visto" SÓ neste aparelho, na
+  // hora: atualizar o app não reexibe; apagar e instalar de novo apaga a
+  // marca e o tutorial volta (com Pular). Nada vai para a conta/nuvem.
+  // Rever manualmente só pelo "Como usar" das Configurações.
+  const closeTutorial = useCallback(() => {
+    setTutorialStep(null);
+    setTutorialRect(null);
+    setTutorialSeenThisInstall(true);
+    saveTutorialSeenThisInstall();
+  }, []);
+
+  const nextTutorialStep = useCallback(() => {
+    if (tutorialStep === null) return;
+    if (tutorialStep >= 3) { closeTutorial(); return; }
+    const next = tutorialStep + 1;
+    setTutorialRect(null);
+    setTutorialStep(next);
+    setTimeout(() => measureTutorialTarget(next), 60);
+  }, [tutorialStep, closeTutorial, measureTutorialTarget]);
+
+  // Automático só na primeira abertura desta instalação (primeira
+  // instalação ou reinstalação), ao chegar no calendário depois do
+  // login — conta nova ou antiga, tanto faz, e sem esperar a nuvem.
+  // Atualização nunca mostra (a marca local é preservada / gravada em
+  // silêncio para instalações antigas). Uma vez por abertura do app;
+  // Pular está visível em todos os passos.
+  useEffect(() => {
+    if (!account || screen !== 'calendar') return;
+    if (tutorialSeenThisInstall !== false) return;
+    if (tutorialAutoShown.current) return;
+    tutorialAutoShown.current = true;
+    const t = setTimeout(openTutorial, 700);
+    return () => clearTimeout(t);
+  }, [account, screen, tutorialSeenThisInstall, openTutorial]);
 
   // clima: cache aparece na hora, previsão nova busca em paralelo atrás
   useEffect(() => {
@@ -727,7 +816,13 @@ export default function App() {
           setAccounts(next); await saveAccounts(next);
           await saveSession(null);
         }}
-        onImport={async (imported: UserData) => { await persist({ ...account, data: { ...defaultData(), ...imported } }); }}
+        onImport={async (imported: UserData) => {
+          // Backup não mexe no tutorial: o "já visto" é só do aparelho.
+          await persist({ ...account, data: {
+            ...defaultData(), ...stripLegacyTutorialSeen(imported),
+          } });
+        }}
+        onTutorial={openTutorial}
       />,
     );
   }
@@ -747,7 +842,8 @@ export default function App() {
   ];
 
   return shell(
-    <ScrollView contentContainerStyle={styles.page}>
+    <>
+    <ScrollView ref={scrollRef} scrollEnabled={tutorialStep === null} contentContainerStyle={styles.page}>
       <View style={styles.headerRow}>
         <View style={{ flex: 1 }}>
           <Text style={[styles.title, { color: pal.text }]}>Minha Escala</Text>
@@ -756,18 +852,24 @@ export default function App() {
             {syncing ? '  ·  ☁️ Sincronizando…' : ''}
           </Text>
         </View>
-        <Pressable onPress={() => setScreen('settings')} hitSlop={10}
-          style={[styles.gear, { backgroundColor: pal.surface, borderColor: pal.border }]}>
-          <Text style={{ fontSize: 20 }}>⚙️</Text>
-        </Pressable>
+        <View ref={gearRef} collapsable={false}>
+          <Pressable onPress={() => setScreen('settings')} hitSlop={10}
+            accessibilityRole="button" accessibilityLabel="Configurações"
+            style={[styles.gear, { backgroundColor: pal.surface, borderColor: pal.border }]}>
+            <Text style={{ fontSize: 20 }}>⚙️</Text>
+          </Pressable>
+        </View>
       </View>
 
       <LetterGreeting greeting={theme.greeting} pal={pal} />
 
-      <View style={styles.circlesRow}>
+      <View ref={circlesRowRef} collapsable={false} style={styles.circlesRow}>
         {circles.map(c => (
-          <CircleButton key={c.id} c={c} active={panel === c.id} pal={pal} dark={dark}
-            onPress={() => setPanel(panel === c.id ? null : c.id)} />
+          <View key={c.id} ref={c.id === 'escala' ? escalaCircleRef : undefined}
+            collapsable={false} style={{ flex: 1 }}>
+            <CircleButton c={c} active={panel === c.id} pal={pal} dark={dark}
+              onPress={() => setPanel(panel === c.id ? null : c.id)} />
+          </View>
         ))}
       </View>
 
@@ -779,6 +881,7 @@ export default function App() {
         {panel === 'clima' && <ClimaPanel pal={pal} data={data} update={update} forecast={forecast} wxError={wxError} />}
       </Panel>
 
+      <View ref={calendarCardRef} collapsable={false}>
       <Animated.View
         onLayout={e => {
           const { width: w, height: h } = e.nativeEvent.layout;
@@ -833,6 +936,7 @@ export default function App() {
           </View>
         </View>
       </Animated.View>
+      </View>
 
       <View style={styles.legendDetailRow}>
         <Legend pal={pal} data={data} forecast={forecast} />
@@ -841,7 +945,15 @@ export default function App() {
       <Text style={{ color: pal.muted, textAlign: 'center', marginTop: 16, fontSize: 12 }}>
         {account.savedAt ? `Dados salvos às ${pad(new Date(account.savedAt).getHours())}:${pad(new Date(account.savedAt).getMinutes())}` : ''}
       </Text>
-    </ScrollView>,
+    </ScrollView>
+    {tutorialStep !== null && (
+      <TutorialOverlay step={tutorialStep} rect={tutorialRect} pal={pal} dark={dark}
+        reducedMotion={reducedMotion} onNext={nextTutorialStep} onSkip={closeTutorial} />
+    )}
+    {/* Atualização no app: espera o tutorial; só os botões dos cards agem */}
+    <AppUpdateFlow pal={pal} dark={dark} reducedMotion={reducedMotion}
+      enabled={tutorialStep === null && tutorialSeenThisInstall === true} />
+    </>,
   );
 }
 
@@ -1348,7 +1460,7 @@ function LoginScreen({ pal }: any) {
 
 /* ---------- configurações ---------- */
 
-function SettingsScreens({ screen, setScreen, pal, dark, account, data, update, cloudStatus, onLogout, onDelete, onImport }: any) {
+function SettingsScreens({ screen, setScreen, pal, dark, account, data, update, cloudStatus, onLogout, onDelete, onImport, onTutorial }: any) {
   const Header = ({ title, backTo, backLabel }: any) => (
     <View style={{ marginBottom: 16 }}>
       <Pressable onPress={() => setScreen(backTo)} hitSlop={10}>
@@ -1357,8 +1469,8 @@ function SettingsScreens({ screen, setScreen, pal, dark, account, data, update, 
       <Text style={[styles.title, { color: pal.text, marginTop: 8 }]}>{title}</Text>
     </View>
   );
-  const MenuItem = ({ icon, title, sub, to }: any) => (
-    <Pressable onPress={() => setScreen(to)}
+  const MenuItem = ({ icon, title, sub, to, onPress }: any) => (
+    <Pressable onPress={() => (onPress ? onPress() : setScreen(to))}
       style={[styles.menuItem, { backgroundColor: pal.surface, borderColor: pal.border }]}>
       <Text style={{ fontSize: 22 }}>{icon}</Text>
       <View style={{ flex: 1 }}>
@@ -1381,6 +1493,8 @@ function SettingsScreens({ screen, setScreen, pal, dark, account, data, update, 
           sub={`${themeLabel}${dark ? ' · modo escuro' : ''}`} to="theme" />
         <MenuItem icon="🔔" title="Lembretes"
           sub={data.notif.enabled ? `Ligado · véspera às ${data.notif.time}` : 'Desligado'} to="notif" />
+        <MenuItem icon="🎓" title="Como usar"
+          sub="Rever o tutorial guiado do aplicativo" onPress={onTutorial} />
       </ScrollView>
     );
   }

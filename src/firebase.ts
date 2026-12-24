@@ -10,7 +10,7 @@ import {
 } from 'firebase/auth';
 import { deleteDoc, doc, getDoc, getFirestore, setDoc } from 'firebase/firestore';
 import { GoogleSignin } from '@react-native-google-signin/google-signin';
-import { UserData, defaultData } from './lib';
+import { UserData, defaultData, stripLegacyTutorialSeen } from './lib';
 
 const firebaseConfig = {
   apiKey: 'AIzaSyAyDz3VXZYp-XfvHXMTAlwSfUD3PFOmqIc',
@@ -68,11 +68,11 @@ export async function loadCloudData(uid: string): Promise<CloudDoc | null> {
   const snap = await getDoc(doc(db, 'users', uid));
   if (!snap.exists()) return null;
   const v: any = snap.data();
-  return { data: { ...defaultData(), ...(v.data ?? {}) }, savedAt: v.savedAt ?? '' };
+  return { data: { ...defaultData(), ...stripLegacyTutorialSeen(v.data ?? {}) }, savedAt: v.savedAt ?? '' };
 }
 export async function saveCloudData(uid: string, data: UserData, profile: { name: string; email: string }) {
   await setDoc(doc(db, 'users', uid), {
-    data, name: profile.name, email: profile.email,
+    data: stripLegacyTutorialSeen(data), name: profile.name, email: profile.email,
     savedAt: new Date().toISOString(),
   }, { merge: true });
 }

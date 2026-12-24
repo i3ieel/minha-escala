@@ -188,6 +188,20 @@ export const fmtHours = (min: number) => {
 const K_ACCOUNTS = 'minha-escala:accounts';
 const K_SESSION = 'minha-escala:session';
 const K_DARK = 'minha-escala:last-dark';
+// Tutorial guiado: o "já visto" mora SÓ neste aparelho/instalação.
+// Atualizar o app preserva o AsyncStorage (não reexibe); apagar e
+// instalar de novo apaga o armazenamento (mostra de novo, com Pular).
+// Nunca vai para a conta/nuvem, para a nuvem não suprimir a reinstalação.
+const K_TUTORIAL_SEEN_INSTALL = 'minha-escala:tutorial-seen-this-install';
+export const saveTutorialSeenThisInstall = () =>
+  AsyncStorage.setItem(K_TUTORIAL_SEEN_INSTALL, '1').catch(() => {});
+/** Remove o campo antigo tutorialSeen (regra anterior, por conta) de
+ *  dados vindos da nuvem/backup/cache, para ele nunca suprimir o tutorial. */
+export function stripLegacyTutorialSeen<T extends object>(data: T): T {
+  if (!data || !('tutorialSeen' in data)) return data;
+  const { tutorialSeen: _legacy, ...rest } = data as T & { tutorialSeen?: unknown };
+  return rest as T;
+}
 
 export async function loadAccounts(): Promise<Account[]> {
   try { const raw = await AsyncStorage.getItem(K_ACCOUNTS); return raw ? JSON.parse(raw) : []; }
@@ -203,18 +217,28 @@ export const loadLastDark = async () => (await AsyncStorage.getItem(K_DARK)) ===
 export const saveLastDark = (v: boolean) => AsyncStorage.setItem(K_DARK, v ? '1' : '0');
 
 /** Abertura rápida: contas, sessão lembrada e modo escuro numa leitura só. */
-export async function loadStartup(): Promise<{ accounts: Account[]; sessionId: string | null; lastDark: boolean }> {
+export async function loadStartup(): Promise<{
+  accounts: Account[]; sessionId: string | null; lastDark: boolean;
+  tutorialSeenThisInstall: boolean; hadExistingInstall: boolean;
+}> {
   try {
-    const pairs = await AsyncStorage.multiGet([K_ACCOUNTS, K_SESSION, K_DARK]);
+    const pairs = await AsyncStorage.multiGet([K_ACCOUNTS, K_SESSION, K_DARK, K_TUTORIAL_SEEN_INSTALL]);
     const map = new Map(pairs);
     const raw = map.get(K_ACCOUNTS);
+    const accounts: Account[] = raw ? JSON.parse(raw) : [];
+    const sessionId = map.get(K_SESSION) ?? null;
     return {
-      accounts: raw ? JSON.parse(raw) : [],
-      sessionId: map.get(K_SESSION) ?? null,
+      accounts: accounts.map(a => ({ ...a, data: stripLegacyTutorialSeen(a.data ?? {}) as UserData })),
+      sessionId,
       lastDark: map.get(K_DARK) === '1',
+      tutorialSeenThisInstall: map.get(K_TUTORIAL_SEEN_INSTALL) === '1',
+      // Já havia conta/sessão guardada neste aparelho = instalação que já
+      // existia (ex.: atualização para a versão com tutorial): não mostrar.
+      // Sem nada guardado = primeira instalação ou reinstalação: mostrar.
+      hadExistingInstall: accounts.length > 0 || !!sessionId,
     };
   } catch {
-    return { accounts: [], sessionId: null, lastDark: false };
+    return { accounts: [], sessionId: null, lastDark: false, tutorialSeenThisInstall: false, hadExistingInstall: false };
   }
 }
 

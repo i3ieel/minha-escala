@@ -24,6 +24,28 @@ Próxima compilação, já implementada e em verificação:
   luminoso na cor de cada um quando o painel está aberto.
 - **Ícone novo** — sol dourado e lua sobre o calendário da escala (turnos dia e noite),
   com a sequência 6 dias de trabalho e 3 de folga desenhada nos dias.
+- **Tutorial guiado** — na primeira vez que o aplicativo é aberto depois de
+  instalado, a tela escurece e destaca em dourado, um por vez: configurar a
+  escala, trabalho e folga, os círculos e a engrenagem, com explicação
+  detalhada de cada passo para não deixar dúvidas. O botão **Pular** fica
+  visível em todos os passos. Concluir ou pular grava o “já visto” só no
+  aparelho: **atualizar o aplicativo não faz o tutorial voltar**, mas apagar
+  e instalar de novo mostra o tutorial outra vez (é só pular). Para rever
+  quando quiser, é só ir em Configurações → “Como usar”.
+- **Atualização dentro do aplicativo** — quando uma versão nova é lançada
+  na J3 Store, um card pequeno animado avisa no próprio aplicativo.
+  Tocando em **Visualizar**, aparecem as informações da atualização e o
+  aviso de que não atualizar pode causar mau funcionamento; em
+  **Atualizar agora**, o download acontece ali mesmo, com a barrinha
+  seguindo o download real (porcentagem e MB de verdade, com
+  **Cancelar**); ao concluir, um card pergunta se quer instalar e o
+  Android pede a confirmação final — na primeira vez, também a
+  permissão para o Minha Escala instalar aplicativos. **Depois**
+  dispensa aquela versão (ela não volta a avisar; só uma ainda mais
+  nova avisa). Conta e dados são mantidos, sem precisar ir ao site ou
+  ao GitHub para atualizar.
+- **Loja do Gabriel** — o site de download virou uma loja de aplicativos com busca,
+  avaliações e comentários com login Google.
 
 ## [1.0.0] — 17 de dezembro de 2026
 

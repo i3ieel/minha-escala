@@ -1,0 +1,41 @@
+# Codemagic — compilação manual (sem triggering = só botão "Start new build").
+# A MESMA keystore do Expo entra pelo grupo de variáveis seguras
+# "keystore_credentials" criado na interface do Codemagic:
+#   CM_KEYSTORE (base64 do .jks), CM_KEYSTORE_PASSWORD,
+#   CM_KEY_ALIAS, CM_KEY_PASSWORD  (todos marcados como Secret)
+workflows:
+  android-manual:
+    name: Minha Escala Android (manual)
+    max_build_duration: 60
+    instance_type: linux_x2
+    environment:
+      groups:
+        - keystore_credentials
+      node: 22
+      java: 17
+    scripts:
+      - name: Restore signing credentials
+        script: |
+          printf '%s' "$CM_KEYSTORE" | base64 -d > keystore.jks
+          python3 - <<'PY'
+          import json, os
+          creds = {"android": {"keystore": {
+              "keystorePath": "keystore.jks",
+              "keystorePassword": os.environ["CM_KEYSTORE_PASSWORD"],
+              "keyAlias": os.environ["CM_KEY_ALIAS"],
+              "keyPassword": os.environ["CM_KEY_PASSWORD"],
+          }}}
+          open("credentials.json", "w").write(json.dumps(creds))
+          PY
+      - name: Install dependencies
+        script: npm ci
+      - name: Build APK locally (EAS local, same signing key)
+        script: npx --yes eas-cli@latest build --platform android --profile local --local --non-interactive --output Minha-Escala.apk
+      - name: Verify signature fingerprint
+        script: |
+          APKSIGNER=$(ls "$ANDROID_SDK_ROOT"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
+          if [ -n "$APKSIGNER" ]; then "$APKSIGNER" verify --print-certs Minha-Escala.apk | grep -i "SHA-1 digest"; fi
+          ls -lh Minha-Escala.apk
+          rm -f keystore.jks credentials.json
+    artifacts:
+      - Minha-Escala.apk

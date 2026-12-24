@@ -44,6 +44,16 @@ ano a ano — sem precisar marcar dia por dia.
   cores e cenário automaticamente conforme a época, com modo escuro próprio de cada tema.
 - **Conta e nuvem** — login oficial com Google ou e-mail e senha (Firebase), sessão
   lembrada, recuperação de senha e dados salvos na nuvem, sincronizados entre aparelhos.
+- **Tutorial guiado** — na primeira abertura depois de instalar, destaque dourado
+  na tela real ensina em detalhes escala, trabalho/folga, círculos e
+  configurações, com botão Pular sempre visível. Atualizar o aplicativo não
+  reexibe; apagar e instalar de novo mostra outra vez. Rever em
+  Configurações → “Como usar”.
+- **Atualização no aplicativo** — versão nova lançada na J3 Store aparece
+  num card animado dentro do próprio app: Visualizar mostra as
+  novidades, Atualizar agora baixa com barrinha de progresso real e,
+  ao concluir, o Android confirma a instalação por cima, mantendo
+  conta e dados. Depois dispensa aquela versão.
 - **Lembretes** — aviso na véspera do trabalho e da folga, no horário que você escolher.
 - **Backup** — exportação e importação dos dados em arquivo JSON.
 - **Offline** — funciona sem internet (só o clima e a sincronização precisam de rede).
@@ -64,7 +74,8 @@ ano a ano — sem precisar marcar dia por dia.
    escolha sua escala e a data de início — pronto.
 
 Para atualizar, basta baixar a versão nova e instalar por cima: sua conta e seus dados
-são preservados.
+são preservados. A partir da 1.1.0, o próprio aplicativo avisa quando uma versão
+nova é lançada na J3 Store e baixa e instala ali mesmo, sem precisar voltar aqui.
 
 ## Versões e atualizações
 
@@ -80,7 +91,7 @@ dedicado às atualizações, e cada versão publicada tem seu APK na
 
 | Versão | Estado | Destaques |
 |---|---|---|
-| **1.1.0** | Em preparação | Virada de página estilo livro, abertura rápida, alinhamento dos dias, círculos que acendem, ícone novo (sol e lua) |
+| **1.1.0** | Em preparação | Virada de página estilo livro, abertura rápida, alinhamento dos dias, círculos que acendem, ícone novo (sol e lua), tutorial guiado, atualização dentro do aplicativo |
 | **1.0.0** | Atual para baixar | Login oficial com Google, dados na nuvem, calendário completo da escala |
 
 ## Tecnologia
