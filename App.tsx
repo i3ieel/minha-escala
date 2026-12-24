@@ -32,9 +32,9 @@ import {
   resetPassword, saveCloudData, signInEmail, signInWithGoogle, signOutAll, watchAuth,
 } from './src/firebase';
 import { AnimatedBackground, LetterGreeting, ThemeParticlesOverlay } from './src/scenery';
-import { TUTORIAL_STEPS, TutorialOverlay, TutorialRect, TutorialStepDef, TutorialWelcome } from './src/tutorial';
+import { TUTORIAL_STEPS, TutorialErrorBoundary, TutorialOverlay, TutorialRect, TutorialStepDef, TutorialWelcome } from './src/tutorial';
 import { WhatsNewCard, WhatsNewInfo, loadWhatsNew, markWhatsNewSeen, newsTutorialSteps } from './src/whatsNew';
-import { AppUpdateFlow, UpdateSettingsItem } from './src/appUpdate';
+import { AppUpdateFlow, UpdateSettingsItem, checkGithubForUpdate, notifyUpdateAvailable, prepareUpdateNotifications, registerUpdateBackgroundCheck } from './src/appUpdate';
 import Svg, { Path } from 'react-native-svg';
 
 type Screen = 'login' | 'calendar' | 'settings' | 'profile' | 'theme' | 'notif';
@@ -409,6 +409,7 @@ export default function App() {
   // Tutorial guiado (prévia aprovada): passo atual, recorte medido do
   // elemento real e referências dos alvos de cada passo.
   const [tutorialStep, setTutorialStep] = useState<number | null>(null);
+  const [tutorialActive, setTutorialActive] = useState(false);
   const [tutorialRect, setTutorialRect] = useState<TutorialRect | null>(null);
   const [tutorialTransitioning, setTutorialTransitioning] = useState(false);
   const tutorialToken = useRef(0);
@@ -439,6 +440,7 @@ export default function App() {
   const [tutorialSteps, setTutorialSteps] = useState<TutorialStepDef[]>(TUTORIAL_STEPS);
   const [whatsNew, setWhatsNew] = useState<WhatsNewInfo | null>(null);
   const whatsNewChecked = useRef(false);
+  const hadExistingInstallRef = useRef(false);
 
   const data: UserData = account
     ? { ...account.data, hours: { ...account.data.hours, pauseType: effectivePauseType(account.data.hours.pauseType) } }
@@ -494,6 +496,7 @@ export default function App() {
       //   com tutorial): grava a marca em silêncio e não mostra;
       // - nada guardado (primeira instalação ou reinstalação): mostra
       //   ao entrar, mesmo que a conta/nuvem já conheça o tutorial.
+      hadExistingInstallRef.current = !!start.hadExistingInstall;
       if (start.tutorialSeenThisInstall || start.hadExistingInstall) {
         if (!start.tutorialSeenThisInstall) saveTutorialSeenThisInstall();
         setTutorialSeenThisInstall(true);
@@ -622,6 +625,8 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => { registerUpdateBackgroundCheck(); }, []);
+
   // Splash nativa some no primeiro conteúdo pronto (cache ou login).
   useEffect(() => {
     if (ready) SplashScreen.hideAsync().catch(() => {});
@@ -697,12 +702,21 @@ export default function App() {
       return null;
     };
     const measure = () => new Promise<TutorialRect | null>(resolve => {
-      const target = targetFor();
-      if (!target?.measureInWindow) { resolve(null); return; }
-      target.measureInWindow((x: number, y: number, width: number, height: number) =>
-        resolve(width > 0 && height > 0 ? { x, y, width, height } : null));
+      let done = false;
+      const finish = (r: TutorialRect | null) => { if (!done) { done = true; resolve(r); } };
+      const timer = setTimeout(() => finish(null), 300);
+      try {
+        const target = targetFor();
+        if (!target?.measureInWindow) { clearTimeout(timer); finish(null); return; }
+        target.measureInWindow((x: number, y: number, width: number, height: number) => {
+          clearTimeout(timer);
+          finish([x, y, width, height].every(Number.isFinite) && width > 0 && height > 0
+            ? { x, y, width, height } : null);
+        });
+      } catch { clearTimeout(timer); finish(null); }
     });
 
+    setTutorialActive(true);
     if (!steps[step]?.target) {
       setTutorialTransitioning(false);
       setTutorialRect(null);
@@ -745,7 +759,7 @@ export default function App() {
       // escurecimento — o usuário não vê a tela se mexendo.
       const desiredTop = rect.height > winH * 0.52 ? 86 : Math.max(96, Math.min(150, (winH - rect.height) / 3));
       if (scroller && (rect.y < 82 || rect.y + rect.height > winH - 318)) {
-        scroller.scrollTo({ y: Math.max(0, scrollY + rect.y - desiredTop), animated: false });
+        try { scroller.scrollTo({ y: Math.max(0, scrollY + rect.y - desiredTop), animated: false }); } catch {}
         await wait(90);
         if (!alive()) return;
         rect = (await measure()) ?? rect;
@@ -758,15 +772,22 @@ export default function App() {
   }, [tutorialSteps]);
 
   const openTutorial = useCallback((steps: TutorialStepDef[] = TUTORIAL_STEPS) => {
-    screenHistory.current = [];
-    setTutorialSteps(steps);
-    prepareTutorialStep(0, steps);
+    try {
+      screenHistory.current = [];
+      setTutorialSteps(steps);
+      setTutorialActive(true);
+      setTutorialTransitioning(true);
+      setTutorialRect(null);
+      setTutorialStep(0);
+      prepareTutorialStep(0, steps);
+    } catch { setTutorialActive(false); setTutorialStep(null); setTutorialTransitioning(false); }
   }, [prepareTutorialStep]);
 
   const closeTutorial = useCallback(() => {
     tutorialToken.current += 1;
     pendingTutorial.current = null; freshInstall.current = false;
     setTutorialTransitioning(false);
+    setTutorialActive(false);
     setTutorialStep(null);
     setTutorialRect(null);
     setPanel(null);
@@ -776,10 +797,10 @@ export default function App() {
   }, [resetScreen]);
 
   const nextTutorialStep = useCallback(() => {
-    if (tutorialStep === null) return;
+    if (tutorialStep === null || tutorialTransitioning) return;
     if (tutorialStep >= tutorialSteps.length - 1) { closeTutorial(); return; }
     prepareTutorialStep(tutorialStep + 1);
-  }, [tutorialStep, tutorialSteps, closeTutorial, prepareTutorialStep]);
+  }, [tutorialStep, tutorialTransitioning, tutorialSteps, closeTutorial, prepareTutorialStep]);
 
   // Automático: instalação/reinstalação OU sair e conectar de novo.
   // Espera a classificação novo/retornando (nuvem) para a boas-vindas.
@@ -799,8 +820,16 @@ export default function App() {
     if (tutorialSeenThisInstall === null) return;
     whatsNewChecked.current = true;
     const t = setTimeout(async () => {
-      const info = await loadWhatsNew(true);
-      if (info) setWhatsNew(info);
+      try {
+        // Ordem certa: primeiro o aviso de versão nova (com notificação);
+        // o "O que mudou" só aparece depois de instalar aquela versão.
+        registerUpdateBackgroundCheck();
+        await prepareUpdateNotifications();
+        const newer = await checkGithubForUpdate(true);
+        if (newer) { await notifyUpdateAvailable(newer, true); return; }
+        const info = await loadWhatsNew(hadExistingInstallRef.current);
+        if (info) setWhatsNew(info);
+      } catch {}
     }, 900);
     return () => clearTimeout(t);
   }, [account, screen, tutorialStep, whatsNew, tutorialSeenThisInstall]);
@@ -954,12 +983,14 @@ export default function App() {
         {themeAnimOnPhoto && <ThemeParticlesOverlay themeId={theme.id} />}
       </>) : <AnimatedBackground themeId={theme.id} dark={dark} />}
       <StatusBar style={dark ? 'light' : 'dark'} />
-      <FadeSlide key={screen} instant={tutorialStep !== null}
+      <FadeSlide key={screen} instant={tutorialActive}
         fromX={navDir * 34} style={{ flex: 1 }}>{children}</FadeSlide>
-      {tutorialStep !== null && (
-        <TutorialOverlay step={tutorialStep} rect={tutorialRect} pal={pal} dark={dark}
-          reducedMotion={reducedMotion} welcome={tutorialWelcome} steps={tutorialSteps} transitioning={tutorialTransitioning}
-          onNext={nextTutorialStep} onSkip={closeTutorial} />
+      {tutorialActive && tutorialStep !== null && (
+        <TutorialErrorBoundary onClose={closeTutorial}>
+          <TutorialOverlay step={tutorialStep} rect={tutorialRect} pal={pal} dark={dark}
+            reducedMotion={reducedMotion} welcome={tutorialWelcome} steps={tutorialSteps} transitioning={tutorialTransitioning}
+            onNext={nextTutorialStep} onSkip={closeTutorial} />
+        </TutorialErrorBoundary>
       )}
       {whatsNew && tutorialStep === null && (
         <WhatsNewCard info={whatsNew} pal={pal} dark={dark} reducedMotion={reducedMotion}
@@ -971,7 +1002,8 @@ export default function App() {
           }} />
       )}
       <AppUpdateFlow pal={pal} dark={dark} reducedMotion={reducedMotion}
-        enabled={!!account && tutorialStep === null && !whatsNew && !pendingTutorial.current} />
+        enabled={!!account && !tutorialActive && !pendingTutorial.current}
+        onUpdateFound={() => setWhatsNew(null)} />
     </View>
   );
 
@@ -1004,7 +1036,7 @@ export default function App() {
           } });
         }}
         onTutorial={() => openTutorial()} settingsRefs={settingsRefs} themeRefs={themeRefs}
-        settingsScrollRef={settingsScrollRef} tutorialActive={tutorialStep !== null} onSettingsScroll={(y: number) => { settingsScrollYRef.current = y; }}
+        settingsScrollRef={settingsScrollRef} tutorialActive={tutorialActive} onSettingsScroll={(y: number) => { settingsScrollYRef.current = y; }}
       />,
     );
   }
@@ -1025,7 +1057,7 @@ export default function App() {
 
   return shell(
     <>
-    <ScrollView ref={scrollRef} scrollEnabled={tutorialStep === null} onScroll={e => { scrollYRef.current = e.nativeEvent.contentOffset.y; }} scrollEventThrottle={16} contentContainerStyle={styles.page}>
+    <ScrollView ref={scrollRef} scrollEnabled={!tutorialActive} onScroll={e => { scrollYRef.current = e.nativeEvent.contentOffset.y; }} scrollEventThrottle={16} contentContainerStyle={styles.page}>
       <View style={styles.headerRow}>
         <View style={{ flex: 1 }}>
           <Text style={[styles.title, { color: pal.text }]}>Minha Escala</Text>
@@ -1056,8 +1088,8 @@ export default function App() {
       </View>
 
       <View ref={panelRef} collapsable={false}>
-      <Panel open={panel !== null} pal={pal} instant={tutorialStep !== null}>
-        <FadeSlide key={panel ?? 'none'} instant={tutorialStep !== null}>
+      <Panel open={panel !== null} pal={pal} instant={tutorialActive}>
+        <FadeSlide key={panel ?? 'none'} instant={tutorialActive}>
         {panel === 'escala' && <EscalaPanel pal={pal} data={data} update={update} />}
         {panel === 'extras' && <ExtrasPanel pal={pal} data={data} update={update} selected={selected} />}
         {panel === 'resumo' && <ResumoPanel pal={pal} data={data} viewY={viewY} viewM={viewM} stats={monthStats} />}

@@ -10,6 +10,16 @@ O APK de cada versão publicada fica na
 
 ---
 
+## [1.2.2] — 24 de dezembro de 2026
+
+### Melhorias
+- Ordem certa da atualização: primeiro o card de nova versão ao abrir, com aviso na barra de notificações; o card "O que mudou" só aparece depois de instalar a nova versão.
+- Aviso de nova versão automático ao abrir e em segundo plano, sem precisar buscar nas Configurações.
+- Card de nova versão menor, com rolagem para ver todas as informações.
+- Tutorial protegido: não fecha mais o aplicativo, sem telas sobrepostas, inclusive abrindo pelas Configurações.
+
+---
+
 ## [1.2.1] — 24 de dezembro de 2026
 
 ### Adições
