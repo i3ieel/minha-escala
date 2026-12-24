@@ -2,7 +2,9 @@
 # A MESMA keystore do Expo entra pelo grupo de variáveis seguras
 # "keystore_credentials" criado na interface do Codemagic:
 #   CM_KEYSTORE (base64 do .jks), CM_KEYSTORE_PASSWORD,
-#   CM_KEY_ALIAS, CM_KEY_PASSWORD  (todos marcados como Secret)
+#   CM_KEY_ALIAS, CM_KEY_PASSWORD, EXPO_TOKEN
+#   (todos marcados como Secret; o EAS local exige EXPO_TOKEN,
+#   mas a compilação roda no Codemagic e não gasta quota do Expo)
 workflows:
   android-manual:
     name: Minha Escala Android (manual)
