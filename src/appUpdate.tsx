@@ -19,7 +19,7 @@
 // Qualquer resposta fora desse formato é ignorada em silêncio.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Animated, Easing, Image, Modal, Platform, Pressable, ScrollView, Text, View,
+  Animated, AppState, Easing, Image, Modal, Platform, Pressable, ScrollView, Text, View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -36,6 +36,7 @@ const DIM = 'rgba(3, 18, 12, 0.55)';
 const GITHUB_LATEST_RELEASE_URL =
   'https://api.github.com/repos/i3ieel/minha-escala/releases/latest';
 const NOTIFIED_KEY = 'minha-escala:update-notified-version';
+const PERMISSION_ASKED_KEY = 'minha-escala:update-notification-permission-asked';
 const UPDATE_TASK = 'minha-escala-verificar-atualizacao';
 const DISMISSED_KEY = 'minha-escala:update-dismissed-version';
 const CURRENT_VERSION: string = appConfig.expo.version;
@@ -129,8 +130,38 @@ export async function checkGithubForUpdate(force = false): Promise<AppUpdateInfo
 
 export const CURRENT_APP_VERSION = CURRENT_VERSION;
 
-// Aviso na barra de notificações, uma vez por versão (permissão pedida
-// uma vez quando há atualização; em segundo plano só se já permitida).
+// Notificação aparece também com o app aberto (banner + barra do Android).
+try {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldPlaySound: false,
+      shouldSetBadge: false,
+      shouldShowBanner: true,
+      shouldShowList: true,
+    }),
+  });
+} catch {}
+
+/** Prepara canal + permissão UMA vez, já na abertura, para a notificação
+ *  de nova versão poder aparecer mesmo com o app fechado/em segundo plano. */
+export async function prepareUpdateNotifications() {
+  try {
+    if (Platform.OS === 'android') {
+      await Notifications.setNotificationChannelAsync('atualizacoes', {
+        name: 'Atualizações do aplicativo',
+        importance: Notifications.AndroidImportance.HIGH,
+      });
+    }
+    const asked = await AsyncStorage.getItem(PERMISSION_ASKED_KEY).catch(() => null);
+    const status = (await Notifications.getPermissionsAsync()).status;
+    if (status !== 'granted' && !asked) {
+      await AsyncStorage.setItem(PERMISSION_ASKED_KEY, '1').catch(() => {});
+      await Notifications.requestPermissionsAsync();
+    }
+  } catch {}
+}
+
+// Aviso na barra de notificações, uma vez por versão.
 export async function notifyUpdateAvailable(update: AppUpdateInfo, askPermission: boolean) {
   try {
     const dismissed = await AsyncStorage.getItem(DISMISSED_KEY).catch(() => null);
@@ -154,7 +185,12 @@ export async function notifyUpdateAvailable(update: AppUpdateInfo, askPermission
         body: `Versão ${update.version} — toque para ver e atualizar dentro do aplicativo.`,
         data: { type: 'app-update', version: update.version },
       },
-      trigger: { channelId: 'atualizacoes' } as any,
+      identifier: `minha-escala-update-${update.version}`,
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+        seconds: 1,
+        channelId: 'atualizacoes',
+      } as any,
     });
     await AsyncStorage.setItem(NOTIFIED_KEY, update.version).catch(() => {});
   } catch {}
@@ -206,7 +242,7 @@ export function UpdateSettingsItem({ pal, dark }: { pal: Palette; dark: boolean 
           <Text style={{ color: pal.muted, fontSize: 13, marginTop: 2 }}>
             {status === 'checking' ? `Versão ${CURRENT_VERSION} · verificando no GitHub…`
               : status === 'available' && found ? `Versão ${CURRENT_VERSION} · nova versão ${found.version} disponível`
-              : `Versão ${CURRENT_VERSION} · você está na versão mais recente`}
+              : `Versão ${CURRENT_VERSION} · você está na versão mais recente. Quando sair uma nova, o app avisa ao abrir e na barra de notificações.`}
           </Text>
         </View>
       </View>
@@ -365,25 +401,52 @@ export function AppUpdateFlow({ pal, dark, reducedMotion, enabled }: {
     }).start();
   }, [stage, checkPop, reducedMotion]);
 
-  // Consulta à loja uma vez por abertura (depois do tutorial, com
-  // respiro para o calendário assentar). Versão dispensada no
-  // "Depois" não avisa de novo; uma mais nova, sim.
-  useEffect(() => {
-    aliveRef.current = true;
-    if (!enabled || checkedRef.current || Platform.OS !== 'android') return;
-    checkedRef.current = true;
-    const timer = setTimeout(async () => {
+  // Ao abrir (e ao voltar ao app depois de um tempo): consulta o GitHub
+  // na hora e, havendo versão maior publicada, mostra DIRETO o card
+  // "versão disponível" com Atualizar / Mais tarde — igual ao app do
+  // vídeo. Também avisa na barra de notificações. Versão dispensada
+  // no Mais tarde não volta; uma ainda mais nova, sim.
+  const checkingRef = useRef(false);
+  const lastCheckRef = useRef(0);
+  const stageRef = useRef<Stage>('hidden');
+  useEffect(() => { stageRef.current = stage; }, [stage]);
+  const runOpeningCheck = useCallback(async () => {
+    if (checkingRef.current || Platform.OS !== 'android') return;
+    if (stageRef.current !== 'hidden') return;
+    checkingRef.current = true;
+    lastCheckRef.current = Date.now();
+    try {
       registerUpdateBackgroundCheck();
-      const found = await checkGithubForUpdate();
+      await prepareUpdateNotifications();
+      const found = await checkGithubForUpdate(true);
       if (!aliveRef.current || !found) return;
-      notifyUpdateAvailable(found, true);
+      await notifyUpdateAvailable(found, true);
       const dismissed = await AsyncStorage.getItem(DISMISSED_KEY).catch(() => null);
       if (!aliveRef.current || dismissed === found.version) return;
+      if (stageRef.current !== 'hidden') return;
       setUpdate(found);
-      setStage('notice');
-    }, 2500);
-    return () => clearTimeout(timer);
-  }, [enabled]);
+      setStage('info');
+    } finally {
+      checkingRef.current = false;
+    }
+  }, []);
+  useEffect(() => {
+    aliveRef.current = true;
+    if (!enabled) return;
+    if (!checkedRef.current) {
+      checkedRef.current = true;
+      const timer = setTimeout(runOpeningCheck, 700);
+      return () => clearTimeout(timer);
+    }
+  }, [enabled, runOpeningCheck]);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', st => {
+      if (st === 'active' && enabled && Date.now() - lastCheckRef.current > 5 * 60 * 1000) {
+        runOpeningCheck();
+      }
+    });
+    return () => sub.remove();
+  }, [enabled, runOpeningCheck]);
 
   useEffect(() => () => { aliveRef.current = false; }, []);
 
@@ -622,7 +685,7 @@ export function AppUpdateFlow({ pal, dark, reducedMotion, enabled }: {
                     flex: 1, flexShrink: 1, color: titleColor,
                     fontWeight: '800', fontSize: 24, lineHeight: 29,
                   }}>
-                  Atualizar o Minha Escala?
+                  Versão {update.version} disponível
                 </Text>
               </View>
               <Text style={{ color: mutedColor, fontSize: 15, marginTop: 12 }}>
@@ -656,7 +719,7 @@ export function AppUpdateFlow({ pal, dark, reducedMotion, enabled }: {
                   ))
                 ) : (
                   <Text style={{ color: bodyColor, fontSize: 16, lineHeight: 22 }}>
-                    A loja não informou a lista de mudanças desta versão.
+                    O GitHub não informou a lista de mudanças desta versão.
                   </Text>
                 )}
                 <View
@@ -678,11 +741,11 @@ export function AppUpdateFlow({ pal, dark, reducedMotion, enabled }: {
               </ScrollView>
               <View style={{ flexDirection: 'row', gap: 12, marginTop: 18 }}>
                 <UpdateButton
-                  label="Atualizar agora" primary pal={pal} dark={dark}
+                  label="Atualizar" primary pal={pal} dark={dark}
                   onPress={startDownload}
                 />
                 <UpdateButton
-                  label="Depois" pal={pal} dark={dark} onPress={dismissVersion}
+                  label="Mais tarde" pal={pal} dark={dark} onPress={dismissVersion}
                 />
               </View>
             </>
@@ -831,7 +894,7 @@ export function AppUpdateFlow({ pal, dark, reducedMotion, enabled }: {
                   onPress={startInstall}
                 />
                 <UpdateButton
-                  label="Depois" pal={pal} dark={dark} disabled={installing}
+                  label="Mais tarde" pal={pal} dark={dark} disabled={installing}
                   onPress={dismissVersion}
                 />
               </View>
@@ -852,7 +915,7 @@ export function AppUpdateFlow({ pal, dark, reducedMotion, enabled }: {
                   onPress={startDownload}
                 />
                 <UpdateButton
-                  label="Depois" pal={pal} dark={dark} onPress={dismissVersion}
+                  label="Mais tarde" pal={pal} dark={dark} onPress={dismissVersion}
                 />
               </View>
             </>

@@ -49,11 +49,15 @@ ano a ano — sem precisar marcar dia por dia.
   configurações, com botão Pular sempre visível. Atualizar o aplicativo não
   reexibe; apagar e instalar de novo mostra outra vez. Rever em
   Configurações → “Como usar”.
-- **Atualização no aplicativo** — versão nova lançada na J3 Store aparece
-  num card animado dentro do próprio app: Visualizar mostra as
-  novidades, Atualizar agora baixa com barrinha de progresso real e,
-  ao concluir, o Android confirma a instalação por cima, mantendo
-  conta e dados. Depois dispensa aquela versão.
+- **Atualização no aplicativo** — versão nova lançada no GitHub aparece
+  ao abrir o app, num card direto com as novidades e botões
+  **Atualizar** / **Mais tarde**, e também na barra de notificações do
+  celular. Atualizar baixa dentro do próprio app, com barrinha de
+  progresso real; ao concluir, um card pergunta se quer instalar e o
+  Android confirma a instalação por cima, mantendo conta e dados.
+- **Fundo personalizado** — foto da galeria ou fundo do tema, animações
+  do tema sobre a foto (opcional) e opacidade do calendário com prévia
+  real enquanto desliza.
 - **Lembretes** — aviso na véspera do trabalho e da folga, no horário que você escolher.
 - **Backup** — exportação e importação dos dados em arquivo JSON.
 - **Offline** — funciona sem internet (só o clima e a sincronização precisam de rede).
@@ -74,8 +78,9 @@ ano a ano — sem precisar marcar dia por dia.
    escolha sua escala e a data de início — pronto.
 
 Para atualizar, basta baixar a versão nova e instalar por cima: sua conta e seus dados
-são preservados. A partir da 1.1.0, o próprio aplicativo avisa quando uma versão
-nova é lançada na J3 Store e baixa e instala ali mesmo, sem precisar voltar aqui.
+são preservados. O próprio aplicativo também avisa ao abrir quando uma versão
+nova é lançada no GitHub (e na barra de notificações) e baixa e instala ali
+mesmo, sem precisar voltar aqui.
 
 ## Versões e atualizações
 

@@ -10,7 +10,26 @@ O APK de cada versão publicada fica na
 
 ---
 
-## [1.2.0] — em preparação
+## [1.2.1] — 24 de dezembro de 2026
+
+### Adições
+- Opacidade do calendário: deixe o cartão do mês mais transparente para enxergar a foto ou o fundo do tema, sem perder a leitura.
+- Animações do tema sobre a foto: escolha se a neve e os efeitos do tema continuam aparecendo sobre sua foto de fundo.
+- Card "O que mudou": depois de atualizar, o app mostra as adições e melhorias da versão, com tutorial das funções novas.
+
+### Melhorias
+- Tutorial sem saltos: botão Pular livre, cada passo já entra enquadrado e a transição entre tópicos é suave, sem piscar nas Configurações.
+- Opacidade com prévia real: deslize vendo o mini calendário sobre sua foto/fundo, sem travar nem pular.
+- Atualização ao abrir o aplicativo: card direto da nova versão com Atualizar/Mais tarde, download dentro do app com progresso real, card para instalar por cima e aviso na barra de notificações do celular.
+- Trocar o fundo para uma foto não faz mais o topo do aplicativo saltar.
+
+### Tutorial das novidades
+- opacidade: Este controle novo ajusta a opacidade do calendário: deslize para ver mais a foto/fundo ou mais leitura, vendo a prévia real na hora. Os números nunca somem.
+- animacoes-foto: Aqui você escolhe se as animações do tema (neve, faíscas…) continuam sobre a sua foto de fundo ou se fica só a foto limpa.
+
+---
+
+## [1.2.0] — compilação de teste (não publicada)
 
 ### Adições
 - Opacidade do calendário: deixe o cartão do mês mais transparente para enxergar a foto ou o fundo do tema, sem perder a leitura.

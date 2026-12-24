@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo, ActivityIndicator, Alert, Animated, BackHandler, Easing, Modal,
-  AppState, FlatList, Image, ImageBackground, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View,
+  AppState, Dimensions, FlatList, Image, ImageBackground, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View,
   useColorScheme, useWindowDimensions,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -42,13 +42,14 @@ type PanelId = 'escala' | 'extras' | 'resumo' | 'horas' | 'clima' | null;
 
 /** Transição padrão do app (todas as telas/menus/cards futuros):
  *  fade + deslize suave + leve escala, sem salto. */
-function FadeSlide({ children, delay = 0, fromX = 0, style }: any) {
-  const a = useRef(new Animated.Value(0)).current;
+function FadeSlide({ children, delay = 0, fromX = 0, style, instant = false }: any) {
+  const a = useRef(new Animated.Value(instant ? 1 : 0)).current;
   useEffect(() => {
+    if (instant) { a.setValue(1); return; }
     const anim = Animated.timing(a, { toValue: 1, duration: 520, delay,
       easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: true });
     anim.start(); return () => anim.stop();
-  }, [a, delay]);
+  }, [a, delay, instant]);
   return <Animated.View style={[style, { opacity: a, transform: [
     { translateX: a.interpolate({ inputRange: [0, 1], outputRange: [fromX, 0] }) },
     { translateY: a.interpolate({ inputRange: [0, 1], outputRange: [18, 0] }) },
@@ -64,7 +65,7 @@ const withAlpha = (hex: string, alpha: number) => {
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${Math.min(1, Math.max(0, alpha))})`;
 };
 
-function Panel({ open, pal, children }: { open: boolean; pal: Palette; children: React.ReactNode }) {
+function Panel({ open, pal, children, instant = false }: { open: boolean; pal: Palette; children: React.ReactNode; instant?: boolean }) {
   // Mede o conteúdo fora do fluxo (absolute) para a altura real nunca ficar
   // presa em 0 pelo recorte do contêiner — era o bug que impedia abrir.
   const heightAnim = useRef(new Animated.Value(0)).current;
@@ -76,6 +77,8 @@ function Panel({ open, pal, children }: { open: boolean; pal: Palette; children:
   useEffect(() => {
     if (open) {
       setMounted(true);
+    } else if (mounted && instant) {
+      heightAnim.setValue(0); opacityAnim.setValue(0); setMounted(false);
     } else if (mounted) {
       Animated.parallel([
         Animated.timing(heightAnim, { toValue: 0, duration: 650, easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: false }),
@@ -87,7 +90,9 @@ function Panel({ open, pal, children }: { open: boolean; pal: Palette; children:
   }, [open]);
 
   useEffect(() => {
-    if (open && contentH > 0) {
+    if (open && contentH > 0 && instant) {
+      heightAnim.setValue(contentH); opacityAnim.setValue(1);
+    } else if (open && contentH > 0) {
       Animated.parallel([
         Animated.timing(heightAnim, {
           toValue: contentH, duration: 900,
@@ -405,6 +410,8 @@ export default function App() {
   // elemento real e referências dos alvos de cada passo.
   const [tutorialStep, setTutorialStep] = useState<number | null>(null);
   const [tutorialRect, setTutorialRect] = useState<TutorialRect | null>(null);
+  const [tutorialTransitioning, setTutorialTransitioning] = useState(false);
+  const tutorialToken = useRef(0);
   const tutorialAutoShown = useRef(false);
   // "Já visto" do tutorial é SÓ desta instalação (AsyncStorage local):
   // null = ainda lendo o aparelho; false = primeira instalação ou
@@ -668,36 +675,44 @@ export default function App() {
     return null;
   }, [tutorialSteps]);
 
-  const measureTutorialTarget = useCallback((step: number, frame = false) => {
-    const target = tutorialTargetRef(step);
-    if (!target) return;
-    target.measureInWindow((x: number, y: number, width: number, height: number) => {
-      if (!(width > 0 && height > 0)) return;
-      const action = tutorialSteps[step]?.action ?? '';
-      const inSettings = action.startsWith('settings:') || action.startsWith('theme:');
-      const scroller = inSettings ? settingsScrollRef.current : scrollRef.current;
-      const scrollY = inSettings ? settingsScrollYRef.current : scrollYRef.current;
-      const winH = 800;
-      if (frame && scroller && (y < 110 || y + height > winH - 300)) {
-        const desired = Math.max(0, scrollY + y - Math.max(120, (winH - height) / 3));
-        scroller.scrollTo({ y: desired, animated: true });
-        setTimeout(() => measureTutorialTarget(step), 480);
-        return;
-      }
-      setTutorialRect(prev => (prev && Math.abs(prev.x - x) < 2 && Math.abs(prev.y - y) < 2
-        && Math.abs(prev.width - width) < 2 && Math.abs(prev.height - height) < 2)
-        ? prev : { x, y, width, height });
-    });
-  }, [tutorialTargetRef, tutorialSteps]);
-
-  // Tutorial guiado rápido: rola a tela e abre o painel/Configurações
-  // sozinho para mostrar a parte em detalhe, sem corte; boas-vindas
-  // (passo 0) não destaca nada.
-  const prepareTutorialStep = useCallback((step: number, stepsOverride?: TutorialStepDef[]) => {
+  // Transição do tutorial sem salto: a troca de tela/painel/rolagem
+  // acontece atrás do escurecimento (sem recorte), de forma instantânea;
+  // só quando o alvo já está medido e enquadrado é que passo + recorte
+  // trocam juntos. Nada de recorte antigo sobre tela nova, nem card
+  // pulando atrás de medições atrasadas.
+  const prepareTutorialStep = useCallback(async (step: number, stepsOverride?: TutorialStepDef[]) => {
     const steps = stepsOverride ?? tutorialSteps;
     const action = steps[step]?.action ?? 'welcome';
-    if (!steps[step]?.target) setTutorialRect(null);
-    setTutorialStep(step);
+    const token = ++tutorialToken.current;
+    const alive = () => tutorialToken.current === token;
+    const wait = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+    const targetFor = () => {
+      if (action === 'calendar' || action === 'colors') return calendarCardRef.current;
+      if (action.startsWith('panel:')) return panelRef.current;
+      if (action === 'month') return monthControlsRef.current;
+      if (action === 'legend') return legendDetailRef.current;
+      if (action === 'gear') return gearRef.current;
+      if (action.startsWith('settings:')) return settingsRefs.current[action.split(':')[1]];
+      if (action.startsWith('theme:')) return themeRefs.current[action.split(':')[1]];
+      return null;
+    };
+    const measure = () => new Promise<TutorialRect | null>(resolve => {
+      const target = targetFor();
+      if (!target?.measureInWindow) { resolve(null); return; }
+      target.measureInWindow((x: number, y: number, width: number, height: number) =>
+        resolve(width > 0 && height > 0 ? { x, y, width, height } : null));
+    });
+
+    if (!steps[step]?.target) {
+      setTutorialTransitioning(false);
+      setTutorialRect(null);
+      setTutorialStep(step);
+      setPanel(null);
+      setScreenState('calendar');
+      return;
+    }
+
+    setTutorialTransitioning(true);
     if (action.startsWith('settings:')) {
       setPanel(null);
       setScreenState('settings');
@@ -709,12 +724,38 @@ export default function App() {
       if (action.startsWith('panel:')) setPanel(action.split(':')[1] as PanelId);
       else if (action !== 'gear') setPanel(null);
     }
-    if (steps[step]?.target) {
-      const panelOpening = action.startsWith('panel:');
-      setTimeout(() => measureTutorialTarget(step, true), panelOpening ? 620 : 360);
-      setTimeout(() => measureTutorialTarget(step), panelOpening ? 1150 : 900);
+
+    // Espera curta e fixa só para montar/medir (animações da tela ficam
+    // instantâneas durante o tutorial); tenta de novo se ainda não montou.
+    let rect: TutorialRect | null = null;
+    for (let i = 0; i < 14 && alive(); i++) {
+      await wait(i === 0 ? 190 : 55);
+      rect = await measure();
+      if (rect) break;
     }
-  }, [measureTutorialTarget, tutorialSteps]);
+    if (!alive()) return;
+
+    if (rect) {
+      const inSettings = action.startsWith('settings:') || action.startsWith('theme:');
+      const scroller = inSettings ? settingsScrollRef.current : scrollRef.current;
+      const scrollY = inSettings ? settingsScrollYRef.current : scrollYRef.current;
+      const winH = Dimensions.get('window').height;
+      // Enquadra: alvo abaixo do topo e com espaço para o card embaixo
+      // (ou acima, quando o alvo é alto). Rolagem instantânea, atrás do
+      // escurecimento — o usuário não vê a tela se mexendo.
+      const desiredTop = rect.height > winH * 0.52 ? 86 : Math.max(96, Math.min(150, (winH - rect.height) / 3));
+      if (scroller && (rect.y < 82 || rect.y + rect.height > winH - 318)) {
+        scroller.scrollTo({ y: Math.max(0, scrollY + rect.y - desiredTop), animated: false });
+        await wait(90);
+        if (!alive()) return;
+        rect = (await measure()) ?? rect;
+      }
+    }
+    if (!alive()) return;
+    setTutorialRect(rect);
+    setTutorialStep(step);
+    setTutorialTransitioning(false);
+  }, [tutorialSteps]);
 
   const openTutorial = useCallback((steps: TutorialStepDef[] = TUTORIAL_STEPS) => {
     screenHistory.current = [];
@@ -723,7 +764,9 @@ export default function App() {
   }, [prepareTutorialStep]);
 
   const closeTutorial = useCallback(() => {
+    tutorialToken.current += 1;
     pendingTutorial.current = null; freshInstall.current = false;
+    setTutorialTransitioning(false);
     setTutorialStep(null);
     setTutorialRect(null);
     setPanel(null);
@@ -911,11 +954,11 @@ export default function App() {
         {themeAnimOnPhoto && <ThemeParticlesOverlay themeId={theme.id} />}
       </>) : <AnimatedBackground themeId={theme.id} dark={dark} />}
       <StatusBar style={dark ? 'light' : 'dark'} />
-      <FadeSlide key={screen}
+      <FadeSlide key={screen} instant={tutorialStep !== null}
         fromX={navDir * 34} style={{ flex: 1 }}>{children}</FadeSlide>
       {tutorialStep !== null && (
         <TutorialOverlay step={tutorialStep} rect={tutorialRect} pal={pal} dark={dark}
-          reducedMotion={reducedMotion} welcome={tutorialWelcome} steps={tutorialSteps}
+          reducedMotion={reducedMotion} welcome={tutorialWelcome} steps={tutorialSteps} transitioning={tutorialTransitioning}
           onNext={nextTutorialStep} onSkip={closeTutorial} />
       )}
       {whatsNew && tutorialStep === null && (
@@ -961,7 +1004,7 @@ export default function App() {
           } });
         }}
         onTutorial={() => openTutorial()} settingsRefs={settingsRefs} themeRefs={themeRefs}
-        settingsScrollRef={settingsScrollRef} onSettingsScroll={(y: number) => { settingsScrollYRef.current = y; }}
+        settingsScrollRef={settingsScrollRef} tutorialActive={tutorialStep !== null} onSettingsScroll={(y: number) => { settingsScrollYRef.current = y; }}
       />,
     );
   }
@@ -1013,8 +1056,8 @@ export default function App() {
       </View>
 
       <View ref={panelRef} collapsable={false}>
-      <Panel open={panel !== null} pal={pal}>
-        <FadeSlide key={panel ?? 'none'}>
+      <Panel open={panel !== null} pal={pal} instant={tutorialStep !== null}>
+        <FadeSlide key={panel ?? 'none'} instant={tutorialStep !== null}>
         {panel === 'escala' && <EscalaPanel pal={pal} data={data} update={update} />}
         {panel === 'extras' && <ExtrasPanel pal={pal} data={data} update={update} selected={selected} />}
         {panel === 'resumo' && <ResumoPanel pal={pal} data={data} viewY={viewY} viewM={viewM} stats={monthStats} />}
@@ -1585,39 +1628,121 @@ function LoginScreen({ pal }: any) {
 
 /* ---------- configurações ---------- */
 
-/** Controle deslizante de opacidade (55%–100%): o mínimo garante que
- *  os números do calendário nunca somem sobre a foto/fundo. */
-function OpacitySlider({ pal, value, onChange }: any) {
-  const [width, setWidth] = useState(0);
-  const setFromX = (x: number) => {
-    if (!width) return;
-    const frac = Math.min(1, Math.max(0, x / width));
-    onChange(Math.round((0.55 + frac * 0.45) * 100) / 100);
+/** Opacidade com prévia REAL ao vivo: arrastar mexe só no estado local
+ *  (sem salvar/sincronizar a cada movimento, que era o que travava e
+ *  fazia o deslize pular); salva uma vez ao soltar. Filhos sem toque
+ *  para a posição ser sempre do trilho, e a rolagem da tela não rouba
+ *  o gesto. A prévia é um mini calendário sobre a foto/fundo de verdade. */
+function OpacityControl({ pal, dark, data, update }: any) {
+  const saved = Math.min(1, Math.max(0.55, data.background?.calendarOpacity ?? 1));
+  const [draft, setDraft] = useState(saved);
+  const dragging = useRef(false);
+  const widthRef = useRef(0);
+  useEffect(() => { if (!dragging.current) setDraft(saved); }, [saved]);
+  const fromX = (x: number) => {
+    if (!widthRef.current) return;
+    const frac = Math.min(1, Math.max(0, x / widthRef.current));
+    const v = Math.round((0.55 + frac * 0.45) * 100) / 100;
+    setDraft(prev => (prev === v ? prev : v));
   };
-  const frac = (value - 0.55) / 0.45;
-  return (
-    <View
-      accessibilityRole="adjustable" accessibilityLabel="Opacidade do calendário"
-      accessibilityValue={{ min: 55, max: 100, now: Math.round(value * 100) }}
-      onLayout={e => setWidth(e.nativeEvent.layout.width)}
-      onStartShouldSetResponder={() => true}
-      onMoveShouldSetResponder={() => true}
-      onResponderGrant={e => setFromX(e.nativeEvent.locationX)}
-      onResponderMove={e => setFromX(e.nativeEvent.locationX)}
-      style={{ height: 44, justifyContent: 'center', marginTop: 8 }}>
-      <View style={{ height: 10, borderRadius: 5, backgroundColor: pal.surfaceAlt, overflow: 'hidden' }}>
-        <View style={{ width: `${frac * 100}%`, height: '100%', borderRadius: 5, backgroundColor: pal.primary }} />
+  const commit = () => {
+    dragging.current = false;
+    if (draft !== saved) update({ background: { ...data.background, calendarOpacity: draft } });
+  };
+  const frac = (draft - 0.55) / 0.45;
+  const photo = data.background?.mode === 'photo' ? data.background.photoUri : null;
+  const veil = Math.min(0.85, Math.max(0.25, data.background?.veil ?? 0.55));
+  const [py, pm] = (data.openMonth || '2027-01').split('-').map(Number);
+  const first = new Date(py, pm - 1, 1);
+  const startOffset = first.getDay();
+  const cells = Array.from({ length: 42 }, (_, i) => new Date(py, pm - 1, i - startOffset + 1));
+  const preview = (
+    <View style={{ flex: 1, padding: 12, justifyContent: 'center' }}>
+      <View style={{ borderRadius: 16, padding: 12, borderWidth: 1, borderColor: pal.border,
+        backgroundColor: withAlpha(pal.surface, draft) }}>
+        <Text style={{ color: pal.text, fontWeight: '800', textAlign: 'center', fontSize: 16 }}>
+          {MONTHS[pm - 1]} de {py}
+        </Text>
+        <View style={{ flexDirection: 'row', marginTop: 8 }}>
+          {WEEKDAYS.map(d => (
+            <Text key={d} style={{ flex: 1, textAlign: 'center', color: pal.muted, fontSize: 11, fontWeight: '700' }}>{d}</Text>
+          ))}
+        </View>
+        {Array.from({ length: 6 }, (_, r) => (
+          <View key={r} style={{ flexDirection: 'row', gap: 4, marginTop: 4 }}>
+            {cells.slice(r * 7, r * 7 + 7).map((date, c) => {
+              const kind = dayKind(date, data);
+              const hol = !!holidayName(date);
+              const inMonth = date.getMonth() === pm - 1;
+              const bg = hol && kind === 'work' ? pal.holidayWork
+                : kind === 'work' ? pal.work : kind === 'off' ? pal.off : pal.before;
+              const fg = kind === 'work' || hol ? pal.workText : pal.offText;
+              return (
+                <View key={c} style={{ flex: 1, aspectRatio: 1.15, borderRadius: 7,
+                  backgroundColor: bg, opacity: inMonth ? 1 : 0.35,
+                  alignItems: 'center', justifyContent: 'center' }}>
+                  <Text style={{ color: fg, fontWeight: '800', fontSize: 12 }}>{date.getDate()}</Text>
+                </View>
+              );
+            })}
+          </View>
+        ))}
       </View>
-      <View style={{ position: 'absolute', left: `${frac * 100}%`, marginLeft: -13,
-        width: 26, height: 26, borderRadius: 13, backgroundColor: '#ffffff',
-        borderWidth: 3, borderColor: pal.primary, elevation: 3 }} />
+    </View>
+  );
+  return (
+    <View>
+      <Text style={{ color: pal.text, fontWeight: '700', fontSize: 16 }}>🗓️ Opacidade do calendário</Text>
+      <Text style={{ color: pal.muted, marginTop: 2 }}>
+        {Math.round(draft * 100)}% · deslize e veja na prévia como fica sobre {photo ? 'sua foto' : 'o fundo do tema'}
+      </Text>
+      <View style={{ height: 252, borderRadius: 16, overflow: 'hidden', marginTop: 12,
+        borderWidth: 1, borderColor: pal.border, backgroundColor: pal.bg }}>
+        {photo ? (
+          <ImageBackground source={{ uri: photo }} resizeMode="cover" style={{ flex: 1 }}>
+            <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0,
+              backgroundColor: pal.bg, opacity: veil }} />
+            {preview}
+          </ImageBackground>
+        ) : preview}
+      </View>
+      <View
+        accessibilityRole="adjustable" accessibilityLabel="Opacidade do calendário"
+        accessibilityValue={{ min: 55, max: 100, now: Math.round(draft * 100) }}
+        onAccessibilityAction={e => {
+          const delta = e.nativeEvent.actionName === 'increment' ? 0.05 : -0.05;
+          const v = Math.round(Math.min(1, Math.max(0.55, draft + delta)) * 100) / 100;
+          setDraft(v);
+          update({ background: { ...data.background, calendarOpacity: v } });
+        }}
+        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+        onLayout={e => { widthRef.current = e.nativeEvent.layout.width; }}
+        onStartShouldSetResponderCapture={() => true}
+        onMoveShouldSetResponderCapture={() => true}
+        onResponderTerminationRequest={() => false}
+        onResponderGrant={e => { dragging.current = true; fromX(e.nativeEvent.locationX); }}
+        onResponderMove={e => fromX(e.nativeEvent.locationX)}
+        onResponderRelease={commit}
+        onResponderTerminate={commit}
+        style={{ height: 52, justifyContent: 'center', marginTop: 6 }}>
+        <View pointerEvents="none" style={{ height: 10, borderRadius: 5, backgroundColor: pal.surfaceAlt, overflow: 'hidden' }}>
+          <View style={{ width: `${frac * 100}%`, height: '100%', borderRadius: 5, backgroundColor: pal.primary }} />
+        </View>
+        <View pointerEvents="none" style={{ position: 'absolute', left: `${frac * 100}%`, marginLeft: -14,
+          width: 28, height: 28, borderRadius: 14, backgroundColor: '#ffffff',
+          borderWidth: 3, borderColor: pal.primary, elevation: 3 }} />
+      </View>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+        <Text style={{ color: pal.muted, fontSize: 13 }}>Mais foto</Text>
+        <Text style={{ color: pal.muted, fontSize: 13 }}>Mais leitura</Text>
+      </View>
     </View>
   );
 }
 
-function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, update, cloudStatus, onLogout, onDelete, onImport, onTutorial, settingsRefs, themeRefs, settingsScrollRef, onSettingsScroll }: any) {
+function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, update, cloudStatus, onLogout, onDelete, onImport, onTutorial, settingsRefs, themeRefs, settingsScrollRef, onSettingsScroll, tutorialActive }: any) {
   const Header = ({ title, backLabel }: any) => (
-    <FadeSlide style={{ marginBottom: 16 }}>
+    <FadeSlide instant={tutorialActive} style={{ marginBottom: 16 }}>
       <Pressable onPress={() => goBack()} hitSlop={10}
         style={({ pressed }: any) => ({ opacity: pressed ? 0.65 : 1, transform: [{ translateX: pressed ? -3 : 0 }] })}>
         <Text style={{ color: pal.primary, fontWeight: '700', fontSize: 15 }}>‹ {backLabel}</Text>
@@ -1627,7 +1752,7 @@ function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, u
   );
   const MenuItem = ({ icon, title, sub, to, onPress, delay = 0, refKey }: any) => (
     <View ref={r => { if (refKey && settingsRefs) settingsRefs.current[refKey] = r; }} collapsable={false}>
-    <FadeSlide delay={delay}>
+    <FadeSlide delay={delay} instant={tutorialActive}>
     <Pressable onPress={() => (onPress ? onPress() : navigate(to))}
       style={({ pressed }: any) => [styles.menuItem, { backgroundColor: pal.surface, borderColor: pal.border,
         opacity: pressed ? 0.88 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] }]}>
@@ -1655,7 +1780,7 @@ function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, u
         <MenuItem delay={140} icon="🔔" title="Lembretes"
           sub={data.notif.enabled ? `Ligado · véspera às ${data.notif.time}` : 'Desligado'} to="notif" refKey="notif" />
         <View ref={r => { if (settingsRefs) settingsRefs.current.update = r; }} collapsable={false}>
-          <FadeSlide delay={210}><UpdateSettingsItem pal={pal} dark={dark} /></FadeSlide>
+          <FadeSlide delay={210} instant={tutorialActive}><UpdateSettingsItem pal={pal} dark={dark} /></FadeSlide>
         </View>
         <MenuItem delay={280} icon="🎓" title="Como usar"
           sub="Rever o tutorial guiado do aplicativo" onPress={onTutorial} refKey="tutorial" />
@@ -1745,25 +1870,10 @@ function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, u
         </View>
         <View ref={r => { if (themeRefs) themeRefs.current.opacity = r; }} collapsable={false}
           style={[styles.panel, { backgroundColor: pal.surface, borderColor: pal.border, marginTop: 12 }]}>
-          <Text style={{ color: pal.text, fontWeight: '700', fontSize: 16 }}>🗓️ Opacidade do calendário</Text>
-          <Text style={{ color: pal.muted, marginTop: 2 }}>
-            {Math.round(Math.min(1, Math.max(0.55, data.background?.calendarOpacity ?? 1)) * 100)}% · deslize para ver mais a foto/fundo ou mais leitura
-          </Text>
-          <OpacitySlider pal={pal}
-            value={Math.min(1, Math.max(0.55, data.background?.calendarOpacity ?? 1))}
-            onChange={(v: number) => update({ background: { ...data.background, calendarOpacity: v } })} />
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-            <Text style={{ color: pal.muted, fontSize: 13 }}>Mais foto</Text>
-            <Text style={{ color: pal.muted, fontSize: 13 }}>Mais leitura</Text>
-          </View>
-          <View style={{ marginTop: 12, borderRadius: 14, padding: 12, borderWidth: 1, borderColor: pal.border,
-            backgroundColor: withAlpha(pal.surface, Math.min(1, Math.max(0.55, data.background?.calendarOpacity ?? 1))) }}>
-            <Text style={{ color: pal.text, fontWeight: '800', textAlign: 'center' }}>Prévia · janeiro de 2027</Text>
-            <Text style={{ color: pal.muted, textAlign: 'center', marginTop: 4 }}>4  5  6  7  8  9  10</Text>
-          </View>
+          <OpacityControl pal={pal} dark={dark} data={data} update={update} />
         </View>
         <Text style={[styles.label, { color: pal.muted, marginTop: 16 }]}>Tema do calendário</Text>
-        <FadeSlide delay={60}><Pressable onPress={() => update({ themeChoice: 'auto' as ThemeChoice })}
+        <FadeSlide delay={60} instant={tutorialActive}><Pressable onPress={() => update({ themeChoice: 'auto' as ThemeChoice })}
           style={({ pressed }: any) => [styles.menuItem, { opacity: pressed ? 0.88 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] }, { backgroundColor: pal.surface, borderColor: data.themeChoice === 'auto' ? pal.primary : pal.border, borderWidth: data.themeChoice === 'auto' ? 2 : 1 }]}>
           <Text style={{ fontSize: 22 }}>✨</Text>
           <View style={{ flex: 1 }}>
@@ -1775,7 +1885,7 @@ function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, u
           {data.themeChoice === 'auto' && <Text style={{ color: pal.primary, fontWeight: '800' }}>✓</Text>}
         </Pressable></FadeSlide>
         {THEMES.map((t, ti) => (
-          <FadeSlide key={t.id} delay={100 + ti * 55}>
+          <FadeSlide key={t.id} delay={100 + ti * 55} instant={tutorialActive}>
           <Pressable onPress={() => update({ themeChoice: t.id as ThemeChoice })}
             style={({ pressed }: any) => [styles.menuItem, { opacity: pressed ? 0.88 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] }, { backgroundColor: pal.surface, borderColor: data.themeChoice === t.id ? pal.primary : pal.border, borderWidth: data.themeChoice === t.id ? 2 : 1 }]}>
             <Text style={{ fontSize: 22 }}>{t.attraction || '🟢'}</Text>

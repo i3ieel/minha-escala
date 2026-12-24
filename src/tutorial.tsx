@@ -33,9 +33,9 @@ export const TUTORIAL_STEPS = [
 const GOLD = '#f2b705';
 const DIM = 'rgba(3, 18, 12, 0.74)';
 
-export function TutorialOverlay({ step, rect, pal, dark, reducedMotion, welcome, onNext, onSkip, steps = TUTORIAL_STEPS }: {
+export function TutorialOverlay({ step, rect, pal, dark, reducedMotion, welcome, onNext, onSkip, steps = TUTORIAL_STEPS, transitioning = false }: {
   step: number; rect: TutorialRect | null; pal: Palette; dark: boolean;
-  reducedMotion: boolean; welcome?: TutorialWelcome | null;
+  reducedMotion: boolean; welcome?: TutorialWelcome | null; transitioning?: boolean;
   onNext: () => void; onSkip: () => void; steps?: TutorialStepDef[];
 }) {
   const { width: W, height: H } = useWindowDimensions();
@@ -44,6 +44,12 @@ export function TutorialOverlay({ step, rect, pal, dark, reducedMotion, welcome,
   const scale = useRef(new Animated.Value(reducedMotion ? 1 : 0.96)).current;
   const pulse = useRef(new Animated.Value(0)).current;
   const [cardH, setCardH] = useState(0);
+  const cardTopAnim = useRef(new Animated.Value(-1)).current;
+  const holeX = useRef(new Animated.Value(0)).current;
+  const holeY = useRef(new Animated.Value(0)).current;
+  const holeW = useRef(new Animated.Value(0)).current;
+  const holeH = useRef(new Animated.Value(0)).current;
+  const holeReady = useRef(false);
 
   const firstStep = useRef(true);
   useEffect(() => {
@@ -51,12 +57,12 @@ export function TutorialOverlay({ step, rect, pal, dark, reducedMotion, welcome,
     // na abertura); o cartão faz um crossfade curto com subida leve.
     const opening = firstStep.current; firstStep.current = false;
     fade.setValue(opening ? 0 : 1);
-    rise.setValue(reducedMotion ? 0 : (opening ? 22 : 9));
-    scale.setValue(reducedMotion ? 1 : (opening ? 0.97 : 0.992));
+    rise.setValue(reducedMotion ? 0 : (opening ? 22 : 5));
+    scale.setValue(reducedMotion ? 1 : (opening ? 0.97 : 0.997));
     Animated.parallel([
-      Animated.timing(fade, { toValue: 1, duration: reducedMotion ? 1 : 340, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-      Animated.timing(rise, { toValue: 0, duration: reducedMotion ? 1 : 420, easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: true }),
-      Animated.timing(scale, { toValue: 1, duration: reducedMotion ? 1 : 420, easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: true }),
+      Animated.timing(fade, { toValue: 1, duration: reducedMotion ? 1 : (opening ? 340 : 170), easing: Easing.out(Easing.cubic), useNativeDriver: true }),
+      Animated.timing(rise, { toValue: 0, duration: reducedMotion ? 1 : (opening ? 420 : 240), easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: true }),
+      Animated.timing(scale, { toValue: 1, duration: reducedMotion ? 1 : (opening ? 420 : 240), easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: true }),
     ]).start();
   }, [step, fade, rise, scale, reducedMotion]);
 
@@ -91,23 +97,43 @@ export function TutorialOverlay({ step, rect, pal, dark, reducedMotion, welcome,
     : hole.y + hole.height / 2 > H / 2 ? clampTop(Math.max(20, hole.y - estCardH - 18))
     : clampTop(Math.min(H - estCardH - 20, hole.y + hole.height + 18));
   const labelTop = hole ? (hole.y > 56 ? hole.y - 40 : hole.y + hole.height + 10) : 24;
+  useEffect(() => {
+    // Card desliza até a nova posição em vez de saltar quando o alvo muda.
+    if ((cardTopAnim as any).__getValue?.() < 0) { cardTopAnim.setValue(cardTop); return; }
+    Animated.timing(cardTopAnim, { toValue: cardTop, duration: reducedMotion ? 1 : 280,
+      easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: false }).start();
+  }, [cardTop, cardTopAnim, reducedMotion]);
+  useEffect(() => {
+    if (!hole) { holeReady.current = false; return; }
+    if (!holeReady.current || reducedMotion) {
+      holeX.setValue(hole.x); holeY.setValue(hole.y);
+      holeW.setValue(hole.width); holeH.setValue(hole.height);
+      holeReady.current = true; return;
+    }
+    Animated.parallel([
+      Animated.timing(holeX, { toValue: hole.x, duration: 280, easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: false }),
+      Animated.timing(holeY, { toValue: hole.y, duration: 280, easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: false }),
+      Animated.timing(holeW, { toValue: hole.width, duration: 280, easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: false }),
+      Animated.timing(holeH, { toValue: hole.height, duration: 280, easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: false }),
+    ]).start();
+  }, [hole?.x, hole?.y, hole?.width, hole?.height, reducedMotion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <Animated.View accessibilityViewIsModal
       style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 100, elevation: 100, opacity: fade }}>
-      {hole ? (<>
-        <View style={{ position: 'absolute', left: 0, right: 0, top: 0, height: hole.y, backgroundColor: DIM }} />
-        <View style={{ position: 'absolute', left: 0, right: 0, top: hole.y + hole.height, bottom: 0, backgroundColor: DIM }} />
-        <View style={{ position: 'absolute', left: 0, top: hole.y, width: hole.x, height: hole.height, backgroundColor: DIM }} />
-        <View style={{ position: 'absolute', left: hole.x + hole.width, right: 0, top: hole.y, height: hole.height, backgroundColor: DIM }} />
+      {hole && !transitioning ? (<>
+        <Animated.View style={{ position: 'absolute', left: 0, right: 0, top: 0, height: holeY, backgroundColor: DIM }} />
+        <Animated.View style={{ position: 'absolute', left: 0, right: 0, top: Animated.add(holeY, holeH), bottom: 0, backgroundColor: DIM }} />
+        <Animated.View style={{ position: 'absolute', left: 0, top: holeY, width: holeX, height: holeH, backgroundColor: DIM }} />
+        <Animated.View style={{ position: 'absolute', left: Animated.add(holeX, holeW), right: 0, top: holeY, height: holeH, backgroundColor: DIM }} />
         <Animated.View pointerEvents="none" style={{
-          position: 'absolute', left: hole.x - 5, top: hole.y - 5, width: hole.width + 10, height: hole.height + 10,
+          position: 'absolute', left: Animated.subtract(holeX, 5), top: Animated.subtract(holeY, 5), width: Animated.add(holeW, 10), height: Animated.add(holeH, 10),
           borderWidth: 3, borderColor: GOLD, borderRadius: 26,
           opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.25, 0.75] }),
-          transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.025] }) }],
+          transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.008] }) }],
         }} />
-        <View pointerEvents="none" style={{
-          position: 'absolute', left: hole.x, top: hole.y, width: hole.width, height: hole.height,
+        <Animated.View pointerEvents="none" style={{
+          position: 'absolute', left: holeX, top: holeY, width: holeW, height: holeH,
           borderWidth: 3.5, borderColor: GOLD, borderRadius: 22,
           shadowColor: GOLD, shadowOpacity: 0.8, shadowRadius: 12, shadowOffset: { width: 0, height: 0 }, elevation: 9,
         }} />
@@ -123,7 +149,7 @@ export function TutorialOverlay({ step, rect, pal, dark, reducedMotion, welcome,
 
       <Animated.View onLayout={e => { const h = e.nativeEvent.layout.height; if (Math.abs(h - cardH) > 1) setCardH(h); }}
         style={{
-          position: 'absolute', left: 16, right: 16, top: cardTop, maxHeight: H - 40,
+          position: 'absolute', left: 16, right: 16, top: cardTopAnim, maxHeight: H - 40,
           backgroundColor: dark ? '#10251c' : '#ffffff', borderRadius: 24, padding: 20,
           borderWidth: 1.5, borderColor: 'rgba(242,183,5,0.65)',
           shadowColor: '#000', shadowOpacity: 0.35, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 12,

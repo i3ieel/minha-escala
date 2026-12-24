@@ -33,8 +33,8 @@ export interface WhatsNewInfo {
 
 // Notas embutidas da versão atual (fallback offline / antes da release).
 const BUNDLED: Record<string, WhatsNewInfo> = {
-  '1.2.0': {
-    version: '1.2.0',
+  '1.2.1': {
+    version: '1.2.1',
     additions: [
       'Opacidade do calendário: deixe o cartão do mês mais transparente para enxergar a foto ou o fundo do tema, sem perder a leitura.',
       'Animações do tema sobre a foto: escolha se a neve e os efeitos do tema continuam aparecendo sobre sua foto de fundo.',
@@ -43,6 +43,9 @@ const BUNDLED: Record<string, WhatsNewInfo> = {
     improvements: [
       'Tutorial mais suave: botão Pular livre, enquadramento melhor de cada parte e sem piscar nas Configurações.',
       'Trocar o fundo para uma foto não faz mais o topo do aplicativo saltar.',
+      'Tutorial sem saltos: cada passo já entra enquadrado, com transição suave.',
+      'Opacidade com prévia real do calendário sobre a foto/fundo enquanto desliza, sem travar.',
+      'Atualização ao abrir o app: card direto com Atualizar/Mais tarde, download dentro do app, card para instalar e aviso na barra de notificações.',
     ],
     tutorial: [
       { key: 'opacidade', text: 'Este controle novo ajusta a opacidade do calendário: deslize para ver mais a foto/fundo ou mais leitura. Os números nunca somem.' },
