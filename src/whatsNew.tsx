@@ -33,24 +33,16 @@ export interface WhatsNewInfo {
 
 // Notas embutidas da versão atual (fallback offline / antes da release).
 const BUNDLED: Record<string, WhatsNewInfo> = {
-  '1.2.1': {
-    version: '1.2.1',
-    additions: [
-      'Opacidade do calendário: deixe o cartão do mês mais transparente para enxergar a foto ou o fundo do tema, sem perder a leitura.',
-      'Animações do tema sobre a foto: escolha se a neve e os efeitos do tema continuam aparecendo sobre sua foto de fundo.',
-      'Card "O que mudou": depois de atualizar, o app mostra as adições e melhorias da versão, com tutorial das funções novas.',
-    ],
+  '1.2.2': {
+    version: '1.2.2',
+    additions: [],
     improvements: [
-      'Tutorial mais suave: botão Pular livre, enquadramento melhor de cada parte e sem piscar nas Configurações.',
-      'Trocar o fundo para uma foto não faz mais o topo do aplicativo saltar.',
-      'Tutorial sem saltos: cada passo já entra enquadrado, com transição suave.',
-      'Opacidade com prévia real do calendário sobre a foto/fundo enquanto desliza, sem travar.',
-      'Atualização ao abrir o app: card direto com Atualizar/Mais tarde, download dentro do app, card para instalar e aviso na barra de notificações.',
+      'Ordem certa da atualização: primeiro o card de nova versão ao abrir, com aviso na barra de notificações; o card O que mudou só aparece depois de instalar a nova versão.',
+      'Aviso de nova versão automático ao abrir e em segundo plano, sem precisar buscar nas Configurações.',
+      'Card de nova versão menor, com rolagem para ver todas as informações.',
+      'Tutorial protegido: não fecha mais o aplicativo, sem telas sobrepostas, inclusive abrindo pelas Configurações.',
     ],
-    tutorial: [
-      { key: 'opacidade', text: 'Este controle novo ajusta a opacidade do calendário: deslize para ver mais a foto/fundo ou mais leitura. Os números nunca somem.' },
-      { key: 'animacoes-foto', text: 'Aqui você escolhe se as animações do tema (neve, faíscas…) continuam sobre a sua foto de fundo ou se fica só a foto limpa.' },
-    ],
+    tutorial: [],
   },
 };
 

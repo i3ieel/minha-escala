@@ -90,8 +90,10 @@ function validateGithubRelease(raw: any): AppUpdateInfo | null {
   const sizeBytes = Number.isInteger(apk?.size) && apk.size > 0 ? apk.size : null;
   const releasedAt = typeof raw.published_at === 'string' ? raw.published_at.slice(0, 10) : null;
   const changes = typeof raw.body === 'string'
-    ? raw.body.split(/\r?\n/).map((l: string) => l.replace(/^[-*#\s]+/, '').trim())
-        .filter((l: string) => l.length > 2).slice(0, 8).map((l: string) => l.slice(0, 160))
+    ? raw.body.split(/\r?\n/).filter((l: string) => /^\s*[-*•]/.test(l))
+        .map((l: string) => l.replace(/^\s*[-*•]\s*/, '').trim())
+        .filter((l: string) => l.length > 2 && !/^[a-z0-9-]+\s*:/i.test(l))
+        .slice(0, 12).map((l: string) => l.slice(0, 220))
     : [];
   return { version, versionCode: null, releasedAt, sizeBytes, changes, apkUrl };
 }
@@ -152,9 +154,8 @@ export async function prepareUpdateNotifications() {
         importance: Notifications.AndroidImportance.HIGH,
       });
     }
-    const asked = await AsyncStorage.getItem(PERMISSION_ASKED_KEY).catch(() => null);
-    const status = (await Notifications.getPermissionsAsync()).status;
-    if (status !== 'granted' && !asked) {
+    const perm = await Notifications.getPermissionsAsync();
+    if (perm.status !== 'granted' && perm.canAskAgain !== false) {
       await AsyncStorage.setItem(PERMISSION_ASKED_KEY, '1').catch(() => {});
       await Notifications.requestPermissionsAsync();
     }
@@ -164,8 +165,6 @@ export async function prepareUpdateNotifications() {
 // Aviso na barra de notificações, uma vez por versão.
 export async function notifyUpdateAvailable(update: AppUpdateInfo, askPermission: boolean) {
   try {
-    const dismissed = await AsyncStorage.getItem(DISMISSED_KEY).catch(() => null);
-    if (dismissed === update.version) return;
     const notified = await AsyncStorage.getItem(NOTIFIED_KEY).catch(() => null);
     if (notified === update.version) return;
     if (Platform.OS === 'android') {
@@ -212,7 +211,7 @@ export async function registerUpdateBackgroundCheck() {
   try {
     const status = await BackgroundTask.getStatusAsync();
     if (status === BackgroundTask.BackgroundTaskStatus.Available) {
-      await BackgroundTask.registerTaskAsync(UPDATE_TASK, { minimumInterval: 12 * 60 });
+      await BackgroundTask.registerTaskAsync(UPDATE_TASK, { minimumInterval: 6 * 60 });
     }
   } catch {}
 }
@@ -296,11 +295,12 @@ function UpdateButton({ label, onPress, primary, pal, dark, disabled }: {
   );
 }
 
-export function AppUpdateFlow({ pal, dark, reducedMotion, enabled }: {
+export function AppUpdateFlow({ pal, dark, reducedMotion, enabled, onUpdateFound }: {
   pal: Palette;
   dark: boolean;
   reducedMotion: boolean;
   enabled: boolean; // espera o tutorial terminar para não disputar a tela
+  onUpdateFound?: () => void;
 }) {
   const [stage, setStage] = useState<Stage>('hidden');
   const [update, setUpdate] = useState<AppUpdateInfo | null>(null);
@@ -420,6 +420,7 @@ export function AppUpdateFlow({ pal, dark, reducedMotion, enabled }: {
       await prepareUpdateNotifications();
       const found = await checkGithubForUpdate(true);
       if (!aliveRef.current || !found) return;
+      onUpdateFound?.();
       await notifyUpdateAvailable(found, true);
       const dismissed = await AsyncStorage.getItem(DISMISSED_KEY).catch(() => null);
       if (!aliveRef.current || dismissed === found.version) return;
@@ -429,15 +430,14 @@ export function AppUpdateFlow({ pal, dark, reducedMotion, enabled }: {
     } finally {
       checkingRef.current = false;
     }
-  }, []);
+  }, [onUpdateFound]);
   useEffect(() => {
     aliveRef.current = true;
     if (!enabled) return;
-    if (!checkedRef.current) {
-      checkedRef.current = true;
-      const timer = setTimeout(runOpeningCheck, 700);
-      return () => clearTimeout(timer);
-    }
+    if (Date.now() - lastCheckRef.current < 60 * 1000 && checkedRef.current) return;
+    checkedRef.current = true;
+    const timer = setTimeout(runOpeningCheck, 700);
+    return () => clearTimeout(timer);
   }, [enabled, runOpeningCheck]);
   useEffect(() => {
     const sub = AppState.addEventListener('change', st => {
@@ -607,7 +607,7 @@ export function AppUpdateFlow({ pal, dark, reducedMotion, enabled }: {
   const icon = (
     <Image
       source={require('../assets/icon.png')}
-      style={{ width: 56, height: 56, borderRadius: 14 }}
+      style={{ width: 48, height: 48, borderRadius: 12 }}
       accessibilityIgnoresInvertColors
     />
   );
@@ -673,7 +673,7 @@ export function AppUpdateFlow({ pal, dark, reducedMotion, enabled }: {
           accessibilityViewIsModal
           style={{
             ...cardBase,
-            width: '100%', maxWidth: 520, alignSelf: 'center', maxHeight: '100%',
+            width: '100%', maxWidth: 500, alignSelf: 'center', maxHeight: '78%', padding: 18,
             opacity: fade, transform: [{ translateY: rise }],
           }}>
           {stage === 'info' && (
@@ -683,7 +683,7 @@ export function AppUpdateFlow({ pal, dark, reducedMotion, enabled }: {
                 <Text
                   style={{
                     flex: 1, flexShrink: 1, color: titleColor,
-                    fontWeight: '800', fontSize: 24, lineHeight: 29,
+                    fontWeight: '800', fontSize: 22, lineHeight: 27,
                   }}>
                   Versão {update.version} disponível
                 </Text>
@@ -699,7 +699,7 @@ export function AppUpdateFlow({ pal, dark, reducedMotion, enabled }: {
                   backgroundColor: dark ? 'rgba(255,255,255,0.14)' : 'rgba(6,61,46,0.14)',
                 }}
               />
-              <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
+              <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator nestedScrollEnabled>
                 {update.changes.length > 0 ? (
                   update.changes.map((change, i) => (
                     <View
@@ -711,7 +711,7 @@ export function AppUpdateFlow({ pal, dark, reducedMotion, enabled }: {
                       <Text
                         style={{
                           flex: 1, flexShrink: 1, color: bodyColor,
-                          fontSize: 16, lineHeight: 22,
+                          fontSize: 15, lineHeight: 21,
                         }}>
                         {change}
                       </Text>
