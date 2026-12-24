@@ -1,13 +1,8 @@
-name: Build Android APK
+name: Build Android APK (Expo, manual)
+# Só manual: push comum NÃO dispara, para não gastar as compilações
+# gratuitas do Expo. Rodízio: Expo / GitHub (build-local) / Codemagic.
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths-ignore:
-      - 'README.md'
-      - 'CHANGELOG.md'
-      - '.github/**'
-      - 'docs/**'
 jobs:
   build:
     runs-on: ubuntu-latest
