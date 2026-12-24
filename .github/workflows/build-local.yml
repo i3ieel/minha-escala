@@ -41,6 +41,11 @@ jobs:
           open("credentials.json", "w").write(json.dumps(creds))
           PY
       - run: npm ci
+      - name: Regenerate Android project (fresh launcher icon)
+        run: |
+          npx expo prebuild --platform android --clean --no-install
+          grep -R "ic_launcher" android/app/src/main/AndroidManifest.xml
+          find android/app/src/main/res -path '*mipmap*' -type f | sort
       - name: Build APK locally (EAS local, same signing key)
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}

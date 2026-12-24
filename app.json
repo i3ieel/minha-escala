@@ -13,9 +13,10 @@
     },
     "android": {
       "package": "com.gabriel.minhasescala",
-      "versionCode": 2,
+      "versionCode": 3,
       "adaptiveIcon": {
-        "foregroundImage": "./assets/adaptive-icon.png",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
         "backgroundColor": "#063d2e",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
@@ -25,7 +26,8 @@
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.REQUEST_INSTALL_PACKAGES"
       ],
-      "googleServicesFile": "./google-services.json"
+      "googleServicesFile": "./google-services.json",
+      "icon": "./assets/icon.png"
     },
     "plugins": [
       [

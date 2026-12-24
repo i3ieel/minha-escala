@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AccessibilityInfo, ActivityIndicator, Alert, Animated, Easing, Modal,
+  AccessibilityInfo, ActivityIndicator, Alert, Animated, BackHandler, Easing, Modal,
   AppState, FlatList, Image, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View,
   useColorScheme, useWindowDimensions,
 } from 'react-native';
@@ -31,13 +31,28 @@ import {
   resetPassword, saveCloudData, signInEmail, signInWithGoogle, signOutAll, watchAuth,
 } from './src/firebase';
 import { AnimatedBackground, LetterGreeting } from './src/scenery';
-import { TurnOverlay } from './src/pageTurn';
-import { TutorialOverlay, TutorialRect } from './src/tutorial';
+import { TUTORIAL_STEPS, TutorialOverlay, TutorialRect, TutorialWelcome } from './src/tutorial';
 import { AppUpdateFlow } from './src/appUpdate';
 import Svg, { Path } from 'react-native-svg';
 
 type Screen = 'login' | 'calendar' | 'settings' | 'profile' | 'theme' | 'notif';
 type PanelId = 'escala' | 'extras' | 'resumo' | 'horas' | 'clima' | null;
+
+/** Transição padrão do app (todas as telas/menus/cards futuros):
+ *  fade + deslize suave + leve escala, sem salto. */
+function FadeSlide({ children, delay = 0, fromX = 0, style }: any) {
+  const a = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const anim = Animated.timing(a, { toValue: 1, duration: 520, delay,
+      easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: true });
+    anim.start(); return () => anim.stop();
+  }, [a, delay]);
+  return <Animated.View style={[style, { opacity: a, transform: [
+    { translateX: a.interpolate({ inputRange: [0, 1], outputRange: [fromX, 0] }) },
+    { translateY: a.interpolate({ inputRange: [0, 1], outputRange: [18, 0] }) },
+    { scale: a.interpolate({ inputRange: [0, 1], outputRange: [0.985, 1] }) },
+  ] }]}>{children}</Animated.View>;
+}
 
 function Panel({ open, pal, children }: { open: boolean; pal: Palette; children: React.ReactNode }) {
   // Mede o conteúdo fora do fluxo (absolute) para a altura real nunca ficar
@@ -93,9 +108,10 @@ function Panel({ open, pal, children }: { open: boolean; pal: Palette; children:
 }
 
 const Btn = ({ label, onPress, pal, ghost, danger }: any) => (
-  <Pressable onPress={onPress} style={[styles.btn, ghost
+  <Pressable onPress={onPress} style={({ pressed }: any) => [styles.btn, ghost
     ? { backgroundColor: pal.surfaceAlt, borderWidth: 1, borderColor: pal.border }
-    : { backgroundColor: danger ? '#c62828' : pal.primary }]}>
+    : { backgroundColor: danger ? '#c62828' : pal.primary },
+    { opacity: pressed ? 0.86 : 1, transform: [{ scale: pressed ? 0.975 : 1 }] }]}>
     <Text style={{ color: ghost ? pal.text : '#fff', fontWeight: '700', textAlign: 'center' }}>{label}</Text>
   </Pressable>
 );
@@ -238,15 +254,9 @@ function CircleButton({ c, active, pal, dark, onPress }: any) {
   );
 }
 
-/* ---------- virada de página (mês) ----------
-   Virada estilo livro aprovada na prévia page-turn-book.mp4: a folha
-   dobra como página de livro (borda livre levanta primeiro, cantos
-   atrasam, verso claro aparece, sombra varre a página de baixo).
-   Implementada em src/pageTurn.tsx como malha SVG deformável num
-   único canvas — sem tiras RN (quebravam o clipping no Android) e
-   sem dependência nativa nova. Números só comprimem, nunca ampliam
-   nem duplicam. Um toque = um mês, no máximo um mês na fila, botão
-   Hoje por cima, movimento reduzido cai no deslize curto com fade. */
+/* ---------- transição de mês ----------
+   Sem folha/virada: deslize direcional suave + fade + leve escala,
+   na mesma linguagem das demais animações do aplicativo. */
 const monthCells = (y: number, m: number) => {
   const first = new Date(y, m, 1);
   const start = addDays(first, -first.getDay()); // domingo
@@ -339,7 +349,26 @@ export default function App() {
   const [ready, setReady] = useState(false);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [account, setAccount] = useState<Account | null>(null);
-  const [screen, setScreen] = useState<Screen>('login');
+  const [screen, setScreenState] = useState<Screen>('login');
+  const screenHistory = useRef<Screen[]>([]);
+  const [navDir, setNavDir] = useState(1);
+  const navigate = useCallback((next: Screen) => {
+    setScreenState(cur => {
+      if (cur === next) return cur;
+      screenHistory.current = [...screenHistory.current.slice(-19), cur];
+      return next;
+    });
+    setNavDir(1);
+  }, []);
+  const resetScreen = useCallback((next: Screen) => {
+    screenHistory.current = []; setNavDir(1); setScreenState(next);
+  }, []);
+  const goBackScreen = useCallback(() => {
+    const prev = screenHistory.current[screenHistory.current.length - 1];
+    if (!prev) return false;
+    screenHistory.current = screenHistory.current.slice(0, -1);
+    setNavDir(-1); setScreenState(prev); return true;
+  }, []);
   const [panel, setPanel] = useState<PanelId>(null);
   const [loginDark, setLoginDark] = useState(false);
   const [cloudStatus, setCloudStatus] = useState<'idle' | 'saving' | 'saved' | 'offline' | 'denied'>('idle');
@@ -354,10 +383,8 @@ export default function App() {
   const todayRef = useRef(iso(new Date()));
   const monthAnim = useRef(new Animated.Value(0)).current;
   const monthFade = useRef(new Animated.Value(1)).current;
-  const turnProgress = useRef(new Animated.Value(0)).current;
-  const [turn, setTurn] = useState<null | { dir: number; fromY: number; fromM: number; toY: number; toM: number; key: number }>(null);
-  const [pageW, setPageW] = useState(0);
-  const [pageH, setPageH] = useState(0); // altura medida do cartão: overlay nasce no tamanho exato, sem chute
+  const monthScale = useRef(new Animated.Value(1)).current;
+  const [monthMoving, setMonthMoving] = useState<null | { dir: number; toY: number; toM: number }>(null);
   const [reducedMotion, setReducedMotion] = useState(false);
   const pendingRef = useRef<null | { y: number; m: number; selectToday: boolean }>(null);
   const midTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -375,11 +402,17 @@ export default function App() {
   // ou atualização de uma instalação que já existia (não mostrar).
   // A nuvem/conta nunca suprime: apagar e instalar de novo mostra outra vez.
   const [tutorialSeenThisInstall, setTutorialSeenThisInstall] = useState<boolean | null>(null);
+  const [tutorialWelcome, setTutorialWelcome] = useState<TutorialWelcome | null>(null);
+  const pendingTutorial = useRef<{ uid: string; name: string; knownLocal: boolean } | null>(null);
+  const wasLoggedOut = useRef(false);
+  const freshInstall = useRef(false);
   const scrollRef = useRef<any>(null);
-  const escalaCircleRef = useRef<any>(null);
   const calendarCardRef = useRef<any>(null);
   const circlesRowRef = useRef<any>(null);
   const gearRef = useRef<any>(null);
+  const monthControlsRef = useRef<any>(null);
+  const legendDetailRef = useRef<any>(null);
+  const circleRefs = useRef<Record<string, any>>({});
 
   const data: UserData = account
     ? { ...account.data, hours: { ...account.data.hours, pauseType: effectivePauseType(account.data.hours.pauseType) } }
@@ -420,7 +453,7 @@ export default function App() {
       });
       saveSession(acc.id);
       todayRef.current = iso(new Date()); setSelected(todayRef.current);
-      setScreen('calendar');
+      resetScreen('calendar');
       setReady(true);
     };
 
@@ -439,6 +472,7 @@ export default function App() {
         if (!start.tutorialSeenThisInstall) saveTutorialSeenThisInstall();
         setTutorialSeenThisInstall(true);
       } else {
+        freshInstall.current = true;
         setTutorialSeenThisInstall(false);
       }
       setAccounts(start.accounts);
@@ -458,10 +492,11 @@ export default function App() {
       if (!alive) return;
       authResolved.current = true;
       if (!user) {
+        wasLoggedOut.current = true;
         // sem sessão (ou expirada/revogada): login, sem calendário
         accountRef.current = null;
         setAccount(null); setSyncing(false);
-        setScreen('login'); setReady(true);
+        resetScreen('login'); setReady(true);
         saveSession(null);
         return;
       }
@@ -482,6 +517,11 @@ export default function App() {
         photoURL: user.photoURL,
         provider: user.providerData[0]?.providerId ?? 'password',
       };
+      const knownLocal = !!(cached || legacy);
+      if (freshInstall.current || wasLoggedOut.current) {
+        pendingTutorial.current = { uid: user.uid, name: immediate.name, knownLocal };
+      }
+      wasLoggedOut.current = false;
       const alreadyShowing = accountRef.current?.id === user.uid;
       if (!alreadyShowing) { showAccount(immediate); syncReminders(immediate.data); }
       else {
@@ -498,6 +538,10 @@ export default function App() {
       try {
         const cloud = await loadCloudData(user.uid);
         if (!alive || accountRef.current?.id !== user.uid) return;
+        if (pendingTutorial.current?.uid === user.uid) {
+          setTutorialWelcome({ name: pendingTutorial.current.name,
+            isNew: !pendingTutorial.current.knownLocal && !cloud });
+        }
         if (cloud) {
           if (editVersion.current === editsAtStart) {
             const cur = accountRef.current!;
@@ -528,6 +572,10 @@ export default function App() {
           }
         }
       } catch (e: any) {
+        if (pendingTutorial.current?.uid === user.uid) {
+          setTutorialWelcome({ name: pendingTutorial.current.name,
+            isNew: !pendingTutorial.current.knownLocal });
+        }
         if (alive && accountRef.current?.id === user.uid) {
           setCloudStatus(String(e?.code ?? '').includes('permission-denied') ? 'denied' : 'offline');
         }
@@ -540,7 +588,7 @@ export default function App() {
     // vez de spinner infinito (com cache o calendário já está na tela).
     const fallback = setTimeout(() => {
       if (alive && !authResolved.current && !accountRef.current) {
-        setScreen('login'); setReady(true);
+        resetScreen('login'); setReady(true);
       }
     }, 5000);
 
@@ -590,7 +638,11 @@ export default function App() {
   }, [account, persist]);
 
   const measureTutorialTarget = useCallback((step: number) => {
-    const target = [escalaCircleRef, calendarCardRef, circlesRowRef, gearRef][step]?.current;
+    const refs = [calendarCardRef, { current: circleRefs.current.escala }, calendarCardRef,
+      monthControlsRef, { current: circleRefs.current.extras }, { current: circleRefs.current.resumo },
+      { current: circleRefs.current.horas }, { current: circleRefs.current.clima },
+      legendDetailRef, gearRef];
+    const target = refs[step]?.current;
     if (!target) { setTutorialRect(null); return; }
     target.measureInWindow((x: number, y: number, width: number, height: number) => {
       if (width > 0 && height > 0) setTutorialRect({ x, y, width, height });
@@ -599,18 +651,19 @@ export default function App() {
 
   const openTutorial = useCallback(() => {
     setPanel(null);
-    setScreen('calendar');
+    resetScreen('calendar');
     scrollRef.current?.scrollTo({ y: 0, animated: false });
     setTutorialRect(null);
     setTutorialStep(0);
     setTimeout(() => measureTutorialTarget(0), 380);
-  }, [measureTutorialTarget]);
+  }, [measureTutorialTarget, resetScreen]);
 
   // Concluir ou Pular encerra e grava "já visto" SÓ neste aparelho, na
   // hora: atualizar o app não reexibe; apagar e instalar de novo apaga a
   // marca e o tutorial volta (com Pular). Nada vai para a conta/nuvem.
   // Rever manualmente só pelo "Como usar" das Configurações.
   const closeTutorial = useCallback(() => {
+    pendingTutorial.current = null; freshInstall.current = false;
     setTutorialStep(null);
     setTutorialRect(null);
     setTutorialSeenThisInstall(true);
@@ -619,27 +672,34 @@ export default function App() {
 
   const nextTutorialStep = useCallback(() => {
     if (tutorialStep === null) return;
-    if (tutorialStep >= 3) { closeTutorial(); return; }
+    if (tutorialStep >= TUTORIAL_STEPS.length - 1) { closeTutorial(); return; }
     const next = tutorialStep + 1;
     setTutorialRect(null);
     setTutorialStep(next);
     setTimeout(() => measureTutorialTarget(next), 60);
   }, [tutorialStep, closeTutorial, measureTutorialTarget]);
 
-  // Automático só na primeira abertura desta instalação (primeira
-  // instalação ou reinstalação), ao chegar no calendário depois do
-  // login — conta nova ou antiga, tanto faz, e sem esperar a nuvem.
-  // Atualização nunca mostra (a marca local é preservada / gravada em
-  // silêncio para instalações antigas). Uma vez por abertura do app;
-  // Pular está visível em todos os passos.
+  // Automático: instalação/reinstalação OU sair e conectar de novo.
+  // Espera a classificação novo/retornando (nuvem) para a boas-vindas.
   useEffect(() => {
-    if (!account || screen !== 'calendar') return;
-    if (tutorialSeenThisInstall !== false) return;
-    if (tutorialAutoShown.current) return;
-    tutorialAutoShown.current = true;
-    const t = setTimeout(openTutorial, 700);
+    if (!account || screen !== 'calendar' || tutorialStep !== null) return;
+    if (!pendingTutorial.current || pendingTutorial.current.uid !== account.id) return;
+    if (!tutorialWelcome) return;
+    const t = setTimeout(openTutorial, 650);
     return () => clearTimeout(t);
-  }, [account, screen, tutorialSeenThisInstall, openTutorial]);
+  }, [account, screen, tutorialStep, tutorialWelcome, openTutorial]);
+
+  // Voltar do Android/gesto: fecha tutorial/painel, depois volta à página
+  // anterior do histórico (qualquer tela atual ou futura via navigate);
+  // só sem página anterior o sistema fecha o aplicativo.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (tutorialStep !== null) { closeTutorial(); return true; }
+      if (panel !== null) { setPanel(null); return true; }
+      return goBackScreen();
+    });
+    return () => sub.remove();
+  }, [tutorialStep, panel, closeTutorial, goBackScreen]);
 
   // clima: cache aparece na hora, previsão nova busca em paralelo atrás
   useEffect(() => {
@@ -699,64 +759,42 @@ export default function App() {
     Animated.timing(halo, { toValue: 1, duration: 500, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
   };
 
-  const startTurn = (toY: number, toM: number, selectToday: boolean, fromY: number, fromM: number) => {
+  const startMonthTransition = (toY: number, toM: number, selectToday: boolean, fromY: number, fromM: number) => {
     const dir = (toY * 12 + toM) > (fromY * 12 + fromM) ? 1 : -1;
+    setMonthMoving({ dir, toY, toM });
     update({ openMonth: `${toY}-${pad(toM + 1)}` });
-    if (reducedMotion || !pageW || !pageH) {
-      // sem virada: deslize curto com fade
-      monthAnim.setValue(28 * dir);
-      monthFade.setValue(0.3);
-      Animated.parallel([
-        Animated.timing(monthAnim, { toValue: 0, duration: 350, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-        Animated.timing(monthFade, { toValue: 1, duration: 350, useNativeDriver: true }),
-      ]).start();
-      if (selectToday) { setSelected(iso(new Date())); pulseHalo(); }
-      return;
-    }
-    setTurn({ dir, fromY, fromM, toY, toM, key: Date.now() });
-    turnProgress.setValue(0);
-    if (selectToday) {
-      // descrição do dia troca no meio da virada, sem fantasma
-      if (midTimer.current) clearTimeout(midTimer.current);
-      midTimer.current = setTimeout(() => { setSelected(iso(new Date())); pulseHalo(); }, 680);
-    }
-    Animated.timing(turnProgress, {
-      toValue: 1, duration: 1350,
-      easing: Easing.bezier(0.45, 0.02, 0.22, 1), // macio, pouso suave
-      useNativeDriver: false, // geometria da dobra anima no driver JS
-    }).start(({ finished }) => {
+    if (selectToday) { setSelected(iso(new Date())); pulseHalo(); }
+    monthAnim.stopAnimation(); monthFade.stopAnimation(); monthScale.stopAnimation();
+    monthAnim.setValue(reducedMotion ? 0 : 46 * dir);
+    monthFade.setValue(reducedMotion ? 1 : 0.15);
+    monthScale.setValue(reducedMotion ? 1 : 0.985);
+    Animated.parallel([
+      Animated.timing(monthAnim, { toValue: 0, duration: reducedMotion ? 1 : 560, easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: true }),
+      Animated.timing(monthFade, { toValue: 1, duration: reducedMotion ? 1 : 480, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
+      Animated.timing(monthScale, { toValue: 1, duration: reducedMotion ? 1 : 560, easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: true }),
+    ]).start(({ finished }) => {
       if (!finished) return;
-      setTurn(null);
-      const p = pendingRef.current;
-      pendingRef.current = null;
-      if (p && (p.y !== toY || p.m !== toM)) startTurn(p.y, p.m, p.selectToday, toY, toM);
-      else if (p?.selectToday) { setSelected(iso(new Date())); pulseHalo(); }
+      setMonthMoving(null);
+      const pend = pendingRef.current; pendingRef.current = null;
+      if (pend && (pend.y !== toY || pend.m !== toM)) startMonthTransition(pend.y, pend.m, pend.selectToday, toY, toM);
+      else if (pend?.selectToday) { setSelected(iso(new Date())); pulseHalo(); }
     });
   };
-
   const goMonth = (delta: number) => {
-    // toques rápidos: acumula o destino final e vira direto para ele
-    const intended = pendingRef.current ?? (turn ? { y: turn.toY, m: turn.toM } : { y: viewY, m: viewM });
+    const intended = pendingRef.current ?? (monthMoving ? { y: monthMoving.toY, m: monthMoving.toM } : { y: viewY, m: viewM });
     const d = new Date(intended.y, intended.m + delta, 1);
     const target = { y: d.getFullYear(), m: d.getMonth() };
-    if (turn) {
-      // no máximo UM mês extra além do destino da virada atual:
-      // toques rápidos não voam pelo ano nem embaralham a folha
-      const turnIdx = turn.toY * 12 + turn.toM;
-      const targetIdx = target.y * 12 + target.m;
-      if (Math.abs(targetIdx - turnIdx) <= 1) {
+    if (monthMoving) {
+      const curIdx = monthMoving.toY * 12 + monthMoving.toM;
+      if (Math.abs(target.y * 12 + target.m - curIdx) <= 1)
         pendingRef.current = { ...target, selectToday: pendingRef.current?.selectToday ?? false };
-      }
-    } else {
-      startTurn(target.y, target.m, false, viewY, viewM);
-    }
+    } else startMonthTransition(target.y, target.m, false, viewY, viewM);
   };
   const goToday = () => {
-    const now = new Date();
-    const ty = now.getFullYear(), tm = now.getMonth();
-    if (turn) { pendingRef.current = { y: ty, m: tm, selectToday: true }; return; }
+    const now = new Date(); const ty = now.getFullYear(), tm = now.getMonth();
+    if (monthMoving) { pendingRef.current = { y: ty, m: tm, selectToday: true }; return; }
     if (ty === viewY && tm === viewM) { setSelected(iso(now)); pulseHalo(); return; }
-    startTurn(ty, tm, true, viewY, viewM);
+    startMonthTransition(ty, tm, true, viewY, viewM);
   };
 
   const monthStats = useMemo(() => {
@@ -790,7 +828,9 @@ export default function App() {
     <View style={{ flex: 1, backgroundColor: pal.bg }}>
       <AnimatedBackground themeId={theme.id} dark={dark} />
       <StatusBar style={dark ? 'light' : 'dark'} />
-      {children}
+      {/* tela + tema/modo escuro sempre com transição suave */}
+      <FadeSlide key={`${screen}-${data.themeChoice}-${dark ? 'dark' : 'light'}`}
+        fromX={navDir * 34} style={{ flex: 1 }}>{children}</FadeSlide>
     </View>
   );
 
@@ -801,9 +841,9 @@ export default function App() {
   if (screen === 'settings' || screen === 'profile' || screen === 'theme' || screen === 'notif') {
     return shell(
       <SettingsScreens
-        screen={screen} setScreen={setScreen} pal={pal} dark={dark}
+        screen={screen} navigate={navigate} goBack={goBackScreen} pal={pal} dark={dark}
         account={account} data={data} update={update} cloudStatus={cloudStatus}
-        onLogout={async () => { setPanel(null); await saveSession(null); await signOutAll(); }}
+        onLogout={async () => { setPanel(null); wasLoggedOut.current = true; await saveSession(null); await signOutAll(); }}
         onDelete={async () => {
           try {
             await deleteCloudData(account.id).catch(() => {});
@@ -853,7 +893,7 @@ export default function App() {
           </Text>
         </View>
         <View ref={gearRef} collapsable={false}>
-          <Pressable onPress={() => setScreen('settings')} hitSlop={10}
+          <Pressable onPress={() => navigate('settings')} hitSlop={10}
             accessibilityRole="button" accessibilityLabel="Configurações"
             style={[styles.gear, { backgroundColor: pal.surface, borderColor: pal.border }]}>
             <Text style={{ fontSize: 20 }}>⚙️</Text>
@@ -865,7 +905,7 @@ export default function App() {
 
       <View ref={circlesRowRef} collapsable={false} style={styles.circlesRow}>
         {circles.map(c => (
-          <View key={c.id} ref={c.id === 'escala' ? escalaCircleRef : undefined}
+          <View key={c.id} ref={r => { circleRefs.current[c.id] = r; }}
             collapsable={false} style={{ flex: 1 }}>
             <CircleButton c={c} active={panel === c.id} pal={pal} dark={dark}
               onPress={() => setPanel(panel === c.id ? null : c.id)} />
@@ -874,38 +914,29 @@ export default function App() {
       </View>
 
       <Panel open={panel !== null} pal={pal}>
+        <FadeSlide key={panel ?? 'none'}>
         {panel === 'escala' && <EscalaPanel pal={pal} data={data} update={update} />}
         {panel === 'extras' && <ExtrasPanel pal={pal} data={data} update={update} selected={selected} />}
         {panel === 'resumo' && <ResumoPanel pal={pal} data={data} viewY={viewY} viewM={viewM} stats={monthStats} />}
         {panel === 'horas' && <HorasPanel pal={pal} data={data} update={update} stats={monthStats} viewY={viewY} viewM={viewM} />}
         {panel === 'clima' && <ClimaPanel pal={pal} data={data} update={update} forecast={forecast} wxError={wxError} />}
+        </FadeSlide>
       </Panel>
 
       <View ref={calendarCardRef} collapsable={false}>
       <Animated.View
-        onLayout={e => {
-          const { width: w, height: h } = e.nativeEvent.layout;
-          if (w > 0 && Math.abs(w - pageW) > 0.5) setPageW(w);
-          if (h > 0 && Math.abs(h - pageH) > 0.5) setPageH(h);
-        }}
         style={[styles.pageCard, {
           backgroundColor: pal.surface, borderColor: pal.border,
           opacity: Animated.multiply(scaleFade, monthFade),
-          transform: [{ translateX: monthAnim }],
+          transform: [{ translateX: monthAnim }, { scale: monthScale }],
         }]}>
-        <View pointerEvents={turn ? 'none' : 'auto'}>
-          <MonthPage
-            y={turn && turn.dir < 0 ? turn.fromY : viewY}
-            m={turn && turn.dir < 0 ? turn.fromM : viewM}
+        <View>
+          <MonthPage y={viewY} m={viewM}
             pal={pal} data={data} wxByDate={wxByDate} selected={selected}
             halo={halo} onSelectDay={selectDay} />
         </View>
-        {turn && (
-          <TurnOverlay key={turn.key} turn={turn} pageW={pageW} pageH={pageH} pal={pal} data={data}
-            wxByDate={wxByDate} selected={selected} progress={turnProgress} />
-        )}
         {/* controles por cima da página: setas e botão Hoje */}
-        <View style={styles.pageControls} pointerEvents="box-none">
+        <View ref={monthControlsRef} collapsable={false} style={styles.pageControls} pointerEvents="box-none">
           <Pressable onPress={() => goMonth(-1)} hitSlop={8} accessibilityRole="button"
             accessibilityLabel="Mês anterior"
             style={({ pressed }) => [styles.arrowBtn, {
@@ -938,7 +969,7 @@ export default function App() {
       </Animated.View>
       </View>
 
-      <View style={styles.legendDetailRow}>
+      <View ref={legendDetailRef} collapsable={false} style={styles.legendDetailRow}>
         <Legend pal={pal} data={data} forecast={forecast} />
         <DayDetail pal={pal} data={data} dateIso={selected} wx={wxByDate.get(selected)} />
       </View>
@@ -948,11 +979,12 @@ export default function App() {
     </ScrollView>
     {tutorialStep !== null && (
       <TutorialOverlay step={tutorialStep} rect={tutorialRect} pal={pal} dark={dark}
-        reducedMotion={reducedMotion} onNext={nextTutorialStep} onSkip={closeTutorial} />
+        reducedMotion={reducedMotion} welcome={tutorialWelcome}
+        onNext={nextTutorialStep} onSkip={closeTutorial} />
     )}
     {/* Atualização no app: espera o tutorial; só os botões dos cards agem */}
     <AppUpdateFlow pal={pal} dark={dark} reducedMotion={reducedMotion}
-      enabled={tutorialStep === null && tutorialSeenThisInstall === true} />
+      enabled={tutorialStep === null && !pendingTutorial.current} />
     </>,
   );
 }
@@ -1400,7 +1432,7 @@ function LoginScreen({ pal }: any) {
         Seu calendário de escala de trabalho, salvo na sua conta.
       </Text>
       <LetterGreeting greeting={theme.greeting} pal={pal} />
-      <View style={[styles.panel, { backgroundColor: pal.surface, borderColor: pal.border }]}>
+      <FadeSlide key={mode} style={[styles.panel, { backgroundColor: pal.surface, borderColor: pal.border }]}>
         <Text style={[styles.panelTitle, { color: pal.text }]}>
           {mode === 'login' ? 'Entrar' : mode === 'create' ? 'Criar conta' : 'Recuperar senha'}
         </Text>
@@ -1449,7 +1481,7 @@ function LoginScreen({ pal }: any) {
             {mode === 'login' ? 'Ainda não tem conta? Criar conta' : 'Já tenho conta · Entrar'}
           </Text>
         </Pressable>
-      </View>
+      </FadeSlide>
       <Text style={{ color: pal.muted, textAlign: 'center', fontSize: 12, marginTop: 14 }}>
         Seus dados ficam salvos na sua conta: escala, horários, tema e clima
         acompanham você em qualquer celular.
@@ -1460,18 +1492,21 @@ function LoginScreen({ pal }: any) {
 
 /* ---------- configurações ---------- */
 
-function SettingsScreens({ screen, setScreen, pal, dark, account, data, update, cloudStatus, onLogout, onDelete, onImport, onTutorial }: any) {
-  const Header = ({ title, backTo, backLabel }: any) => (
-    <View style={{ marginBottom: 16 }}>
-      <Pressable onPress={() => setScreen(backTo)} hitSlop={10}>
+function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, update, cloudStatus, onLogout, onDelete, onImport, onTutorial }: any) {
+  const Header = ({ title, backLabel }: any) => (
+    <FadeSlide style={{ marginBottom: 16 }}>
+      <Pressable onPress={() => goBack()} hitSlop={10}
+        style={({ pressed }: any) => ({ opacity: pressed ? 0.65 : 1, transform: [{ translateX: pressed ? -3 : 0 }] })}>
         <Text style={{ color: pal.primary, fontWeight: '700', fontSize: 15 }}>‹ {backLabel}</Text>
       </Pressable>
       <Text style={[styles.title, { color: pal.text, marginTop: 8 }]}>{title}</Text>
-    </View>
+    </FadeSlide>
   );
-  const MenuItem = ({ icon, title, sub, to, onPress }: any) => (
-    <Pressable onPress={() => (onPress ? onPress() : setScreen(to))}
-      style={[styles.menuItem, { backgroundColor: pal.surface, borderColor: pal.border }]}>
+  const MenuItem = ({ icon, title, sub, to, onPress, delay = 0 }: any) => (
+    <FadeSlide delay={delay}>
+    <Pressable onPress={() => (onPress ? onPress() : navigate(to))}
+      style={({ pressed }: any) => [styles.menuItem, { backgroundColor: pal.surface, borderColor: pal.border,
+        opacity: pressed ? 0.88 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] }]}>
       <Text style={{ fontSize: 22 }}>{icon}</Text>
       <View style={{ flex: 1 }}>
         <Text style={{ color: pal.text, fontWeight: '700', fontSize: 16 }}>{title}</Text>
@@ -1479,6 +1514,7 @@ function SettingsScreens({ screen, setScreen, pal, dark, account, data, update, 
       </View>
       <Text style={{ color: pal.muted, fontSize: 22 }}>›</Text>
     </Pressable>
+    </FadeSlide>
   );
 
   if (screen === 'settings') {
@@ -1488,12 +1524,12 @@ function SettingsScreens({ screen, setScreen, pal, dark, account, data, update, 
     return (
       <ScrollView contentContainerStyle={styles.page}>
         <Header title="Configurações" backTo="calendar" backLabel="Voltar ao calendário" />
-        <MenuItem icon="👤" title="Perfil e conta" sub="Informações pessoais, backup e conta" to="profile" />
-        <MenuItem icon="🎨" title="Tema e personalização"
+        <MenuItem delay={0} icon="👤" title="Perfil e conta" sub="Informações pessoais, backup e conta" to="profile" />
+        <MenuItem delay={70} icon="🎨" title="Tema e personalização"
           sub={`${themeLabel}${dark ? ' · modo escuro' : ''}`} to="theme" />
-        <MenuItem icon="🔔" title="Lembretes"
+        <MenuItem delay={140} icon="🔔" title="Lembretes"
           sub={data.notif.enabled ? `Ligado · véspera às ${data.notif.time}` : 'Desligado'} to="notif" />
-        <MenuItem icon="🎓" title="Como usar"
+        <MenuItem delay={210} icon="🎓" title="Como usar"
           sub="Rever o tutorial guiado do aplicativo" onPress={onTutorial} />
       </ScrollView>
     );
@@ -1516,8 +1552,8 @@ function SettingsScreens({ screen, setScreen, pal, dark, account, data, update, 
           </View>
         </View>
         <Text style={[styles.label, { color: pal.muted, marginTop: 16 }]}>Tema do calendário</Text>
-        <Pressable onPress={() => update({ themeChoice: 'auto' as ThemeChoice })}
-          style={[styles.menuItem, { backgroundColor: pal.surface, borderColor: data.themeChoice === 'auto' ? pal.primary : pal.border, borderWidth: data.themeChoice === 'auto' ? 2 : 1 }]}>
+        <FadeSlide delay={60}><Pressable onPress={() => update({ themeChoice: 'auto' as ThemeChoice })}
+          style={({ pressed }: any) => [styles.menuItem, { opacity: pressed ? 0.88 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] }, { backgroundColor: pal.surface, borderColor: data.themeChoice === 'auto' ? pal.primary : pal.border, borderWidth: data.themeChoice === 'auto' ? 2 : 1 }]}>
           <Text style={{ fontSize: 22 }}>✨</Text>
           <View style={{ flex: 1 }}>
             <Text style={{ color: pal.text, fontWeight: '700' }}>Automático</Text>
@@ -1526,10 +1562,11 @@ function SettingsScreens({ screen, setScreen, pal, dark, account, data, update, 
             </Text>
           </View>
           {data.themeChoice === 'auto' && <Text style={{ color: pal.primary, fontWeight: '800' }}>✓</Text>}
-        </Pressable>
-        {THEMES.map(t => (
-          <Pressable key={t.id} onPress={() => update({ themeChoice: t.id as ThemeChoice })}
-            style={[styles.menuItem, { backgroundColor: pal.surface, borderColor: data.themeChoice === t.id ? pal.primary : pal.border, borderWidth: data.themeChoice === t.id ? 2 : 1 }]}>
+        </Pressable></FadeSlide>
+        {THEMES.map((t, ti) => (
+          <FadeSlide key={t.id} delay={100 + ti * 55}>
+          <Pressable onPress={() => update({ themeChoice: t.id as ThemeChoice })}
+            style={({ pressed }: any) => [styles.menuItem, { opacity: pressed ? 0.88 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] }, { backgroundColor: pal.surface, borderColor: data.themeChoice === t.id ? pal.primary : pal.border, borderWidth: data.themeChoice === t.id ? 2 : 1 }]}>
             <Text style={{ fontSize: 22 }}>{t.attraction || '🟢'}</Text>
             <View style={{ flex: 1 }}>
               <Text style={{ color: pal.text, fontWeight: '700' }}>{t.label}</Text>
@@ -1542,6 +1579,7 @@ function SettingsScreens({ screen, setScreen, pal, dark, account, data, update, 
             </View>
             {data.themeChoice === t.id && <Text style={{ color: pal.primary, fontWeight: '800' }}>✓</Text>}
           </Pressable>
+          </FadeSlide>
         ))}
       </ScrollView>
     );

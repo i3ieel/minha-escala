@@ -14,24 +14,26 @@ O APK de cada versão publicada fica na
 
 Próxima compilação, já implementada e em verificação:
 
-- **Virada de página estilo livro** — a folha do mês dobra como página de livro,
-  com cantos atrasando, verso aparecendo e sombra acompanhando o movimento.
+- **Transição de mês suave** — sem folha/virada: o mês desliza na direção
+  das setas com fade e leve escala, na linguagem das animações do app.
 - **Abertura rápida** — o aplicativo abre direto no calendário, sem tela de
   carregamento, e sincroniza conta, dados e clima em segundo plano.
-- **Alinhamento dos dias** — corrigido o desalinhamento dos dias durante a virada
-  de mês; a página pousa exatamente no lugar, sem pulinho.
+- **Alinhamento dos dias** — dias alinhados na troca de mês, sem pulinho.
 - **Círculos que acendem** — Escala, Extras, Resumo, Horas e Clima ganham um anel
   luminoso na cor de cada um quando o painel está aberto.
 - **Ícone novo** — sol dourado e lua sobre o calendário da escala (turnos dia e noite),
   com a sequência 6 dias de trabalho e 3 de folga desenhada nos dias.
-- **Tutorial guiado** — na primeira vez que o aplicativo é aberto depois de
-  instalado, a tela escurece e destaca em dourado, um por vez: configurar a
-  escala, trabalho e folga, os círculos e a engrenagem, com explicação
-  detalhada de cada passo para não deixar dúvidas. O botão **Pular** fica
-  visível em todos os passos. Concluir ou pular grava o “já visto” só no
-  aparelho: **atualizar o aplicativo não faz o tutorial voltar**, mas apagar
-  e instalar de novo mostra o tutorial outra vez (é só pular). Para rever
-  quando quiser, é só ir em Configurações → “Como usar”.
+- **Tutorial guiado completo (10 passos)** — tela escurece e destaca em
+  dourado pulsante exatamente a parte explicada, com etiqueta “Você está
+  vendo”, cartão animado e texto curto: calendário, Escala, cores, setas/Hoje,
+  Extras, Resumo, Horas, Clima, legenda/detalhe e Configurações. Aparece ao
+  instalar/reinstalar e ao sair da conta e conectar de novo, com boas-vindas
+  de novo usuário ou de retorno; **Pular** sempre visível e rever em
+  Configurações → “Como usar”.
+- **Voltar do Android** — gesto/botão voltar retorna à página anterior em
+  qualquer tela (fecha painel/tutorial antes); só fecha o app sem anterior.
+- **Animações em tudo** — telas, menus, painéis, cards, login e troca de
+  tema/modo escuro com fade/deslize/escala suaves, padrão para futuras telas.
 - **Atualização dentro do aplicativo** — quando uma versão nova é lançada
   na J3 Store, um card pequeno animado avisa no próprio aplicativo.
   Tocando em **Visualizar**, aparecem as informações da atualização e o

@@ -29,7 +29,7 @@ ano a ano — sem precisar marcar dia por dia.
 ## Funcionalidades
 
 - **Calendário da escala** — grade fixa de 42 dias, semana começando no domingo, dias de
-  trabalho e folga em cores claras e distintas, com virada de página ao trocar de mês.
+  trabalho e folga em cores claras e distintas, com transição suave ao trocar de mês.
 - **Escalas prontas** — 5x2, 6x1, 6x2, 6x3, 4x2, 2x2 e 12x36, com data de início editável
   em mini-calendário (sem digitar datas).
 - **Feriados nacionais** — calculados automaticamente (fixos e móveis, como Carnaval e
@@ -91,7 +91,7 @@ dedicado às atualizações, e cada versão publicada tem seu APK na
 
 | Versão | Estado | Destaques |
 |---|---|---|
-| **1.1.0** | Em preparação | Virada de página estilo livro, abertura rápida, alinhamento dos dias, círculos que acendem, ícone novo (sol e lua), tutorial guiado, atualização dentro do aplicativo |
+| **1.1.0** | Em preparação | Transição suave de mês, abertura rápida, círculos que acendem, ícone novo (sol e lua), tutorial guiado completo, voltar do Android por histórico, animações em telas/menus/tema, atualização dentro do aplicativo |
 | **1.0.0** | Atual para baixar | Login oficial com Google, dados na nuvem, calendário completo da escala |
 
 ## Tecnologia
