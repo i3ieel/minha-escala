@@ -42,6 +42,8 @@ jobs:
           PY
       - run: npm ci
       - name: Build APK locally (EAS local, same signing key)
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: npx --yes eas-cli@latest build --platform android --profile local --local --non-interactive --output Minha-Escala.apk
       - name: Verify signature fingerprint
         run: |
