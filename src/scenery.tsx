@@ -396,3 +396,12 @@ const styles = StyleSheet.create({
   greetChar: { fontSize: 27, fontWeight: '900', letterSpacing: 0.5 },
   greetLine: { width: 92, height: 3.5, borderRadius: 2, marginTop: 5, opacity: 0.85 },
 });
+
+/** Só as partículas do tema (neve, faíscas…), para sobrepor à foto de
+ *  fundo quando o usuário quer manter as animações do tema. */
+export function ThemeParticlesOverlay({ themeId }: { themeId: string }) {
+  const [reduced, setReduced] = useState(false);
+  useEffect(() => { AccessibilityInfo.isReduceMotionEnabled().then(setReduced); }, []);
+  const scene = SCENES[themeId] ?? SCENES.padrao;
+  return <Particles kind={scene.particles} reduced={reduced} />;
+}

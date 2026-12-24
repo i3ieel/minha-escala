@@ -17,7 +17,7 @@ export interface UserData {
   city: City | null;
   openMonth: string; // yyyy-mm
   notif: { enabled: boolean; time: string };
-  background: { mode: 'theme' | 'photo'; photoUri: string | null; veil: number };
+  background: { mode: 'theme' | 'photo'; photoUri: string | null; veil: number; themeAnimOnPhoto?: boolean; calendarOpacity?: number };
 }
 export interface Account {
   id: string; name: string; email: string; salt: string; passHash: string;
@@ -35,7 +35,7 @@ export const defaultData = (): UserData => ({
   city: null,
   openMonth: '2027-01',
   notif: { enabled: false, time: '20:00' },
-  background: { mode: 'theme', photoUri: null, veil: 0.55 },
+  background: { mode: 'theme', photoUri: null, veil: 0.55, themeAnimOnPhoto: true, calendarOpacity: 1 },
 });
 
 // ---------- datas ----------

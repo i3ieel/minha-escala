@@ -9,6 +9,7 @@ import type { Palette } from './lib';
 
 export interface TutorialRect { x: number; y: number; width: number; height: number }
 export interface TutorialWelcome { name: string; isNew: boolean }
+export interface TutorialStepDef { action: string; target: string; title: string; text: string; placement?: 'center' | 'auto' }
 
 export const TUTORIAL_STEPS = [
   { action: 'welcome', target: '', title: 'Boas-vindas', text: 'Vou te mostrar o Minha Escala rapidinho, abrindo cada parte para você ver de verdade. Pode pular quando quiser.', placement: 'center' as const },
@@ -32,10 +33,10 @@ export const TUTORIAL_STEPS = [
 const GOLD = '#f2b705';
 const DIM = 'rgba(3, 18, 12, 0.74)';
 
-export function TutorialOverlay({ step, rect, pal, dark, reducedMotion, welcome, onNext, onSkip }: {
+export function TutorialOverlay({ step, rect, pal, dark, reducedMotion, welcome, onNext, onSkip, steps = TUTORIAL_STEPS }: {
   step: number; rect: TutorialRect | null; pal: Palette; dark: boolean;
   reducedMotion: boolean; welcome?: TutorialWelcome | null;
-  onNext: () => void; onSkip: () => void;
+  onNext: () => void; onSkip: () => void; steps?: TutorialStepDef[];
 }) {
   const { width: W, height: H } = useWindowDimensions();
   const fade = useRef(new Animated.Value(0)).current;
@@ -44,12 +45,18 @@ export function TutorialOverlay({ step, rect, pal, dark, reducedMotion, welcome,
   const pulse = useRef(new Animated.Value(0)).current;
   const [cardH, setCardH] = useState(0);
 
+  const firstStep = useRef(true);
   useEffect(() => {
-    fade.setValue(0); rise.setValue(reducedMotion ? 0 : 26); scale.setValue(reducedMotion ? 1 : 0.96);
+    // Transição suave entre tópicos: o escurecimento NÃO pisca (só entra
+    // na abertura); o cartão faz um crossfade curto com subida leve.
+    const opening = firstStep.current; firstStep.current = false;
+    fade.setValue(opening ? 0 : 1);
+    rise.setValue(reducedMotion ? 0 : (opening ? 22 : 9));
+    scale.setValue(reducedMotion ? 1 : (opening ? 0.97 : 0.992));
     Animated.parallel([
-      Animated.timing(fade, { toValue: 1, duration: reducedMotion ? 1 : 180, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-      Animated.timing(rise, { toValue: 0, duration: reducedMotion ? 1 : 260, easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: true }),
-      Animated.timing(scale, { toValue: 1, duration: reducedMotion ? 1 : 260, easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: true }),
+      Animated.timing(fade, { toValue: 1, duration: reducedMotion ? 1 : 340, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
+      Animated.timing(rise, { toValue: 0, duration: reducedMotion ? 1 : 420, easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: true }),
+      Animated.timing(scale, { toValue: 1, duration: reducedMotion ? 1 : 420, easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: true }),
     ]).start();
   }, [step, fade, rise, scale, reducedMotion]);
 
@@ -62,8 +69,8 @@ export function TutorialOverlay({ step, rect, pal, dark, reducedMotion, welcome,
     loop.start(); return () => loop.stop();
   }, [pulse, reducedMotion]);
 
-  const info = TUTORIAL_STEPS[step];
-  const last = step === TUTORIAL_STEPS.length - 1;
+  const info = steps[Math.min(step, steps.length - 1)];
+  const last = step === steps.length - 1;
   const firstName = (welcome?.name || '').trim().split(' ')[0];
   const title = step === 0 && welcome
     ? (welcome.isNew ? `Bem-vindo${firstName ? `, ${firstName}` : ''}! 🎉` : `Que bom te ver de novo${firstName ? `, ${firstName}` : ''}! 👋`)
@@ -74,7 +81,7 @@ export function TutorialOverlay({ step, rect, pal, dark, reducedMotion, welcome,
         : 'Sua conta foi conectada de novo e seus dados continuam salvos. Vou recapitular rapidinho como o Minha Escala funciona — pode pular quando quiser.')
     : info.text;
 
-  const hole = rect && step > 0 ? {
+  const hole = rect && info.target ? {
     x: Math.max(4, rect.x - 6), y: Math.max(4, rect.y - 6),
     width: Math.min(W - 8, rect.width + 12), height: rect.height + 12,
   } : null;
@@ -123,7 +130,7 @@ export function TutorialOverlay({ step, rect, pal, dark, reducedMotion, welcome,
           transform: [{ translateY: rise }, { scale }],
         }}>
         <Text style={{ color: pal.primary, fontWeight: '900', fontSize: 13, letterSpacing: 0.4 }}>
-          PASSO {step + 1} DE {TUTORIAL_STEPS.length}{info.target ? ` · ${info.target.toUpperCase()}` : ''}
+          PASSO {step + 1} DE {steps.length}{info.target ? ` · ${info.target.toUpperCase()}` : ''}
         </Text>
         <Text style={{ color: dark ? '#ffffff' : '#0c2b20', fontWeight: '900', fontSize: 25, marginTop: 5 }}>{title}</Text>
         <ScrollView style={{ flexShrink: 1, marginTop: 8 }} showsVerticalScrollIndicator={false} nestedScrollEnabled>
@@ -131,14 +138,16 @@ export function TutorialOverlay({ step, rect, pal, dark, reducedMotion, welcome,
         </ScrollView>
         <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 18 }}>
           <Pressable onPress={onSkip} hitSlop={10} accessibilityRole="button" accessibilityLabel="Pular tutorial"
-            style={({ pressed }) => ({ minHeight: 44, justifyContent: 'center', paddingRight: 8, opacity: pressed ? 0.6 : 1, transform: [{ scale: pressed ? 0.96 : 1 }] })}>
-            <Text style={{ color: dark ? '#b9cdc2' : '#6b7a72', fontWeight: '800', fontSize: 16 }}>Pular</Text>
+            style={({ pressed }) => ({ minHeight: 46, minWidth: 74, justifyContent: 'center', alignItems: 'center',
+              paddingHorizontal: 14, borderRadius: 999, borderWidth: 1.5,
+              borderColor: dark ? '#49665a' : '#c3d2c7', backgroundColor: dark ? '#1a3527' : '#eef3ee',
+              opacity: pressed ? 0.7 : 1, transform: [{ scale: pressed ? 0.96 : 1 }] })}>
+            <Text style={{ color: dark ? '#e6f2ea' : '#40534a', fontWeight: '900', fontSize: 16 }}>Pular</Text>
           </Pressable>
-          <View style={{ flex: 1, flexDirection: 'row', justifyContent: 'center', gap: 5 }}>
-            {TUTORIAL_STEPS.map((_, i) => (
-              <View key={i} style={{ width: i === step ? 18 : 7, height: 7, borderRadius: 4,
-                backgroundColor: i === step ? GOLD : (dark ? '#49665a' : '#cfd8d2') }} />
-            ))}
+          <View style={{ flex: 1, marginHorizontal: 14, height: 7, borderRadius: 4, overflow: 'hidden',
+            backgroundColor: dark ? '#49665a' : '#cfd8d2' }}>
+            <View style={{ width: `${((step + 1) / steps.length) * 100}%`, height: '100%',
+              borderRadius: 4, backgroundColor: GOLD }} />
           </View>
           <Pressable onPress={onNext} accessibilityRole="button"
             accessibilityLabel={last ? 'Concluir tutorial' : 'Próximo passo do tutorial'}

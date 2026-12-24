@@ -31,8 +31,9 @@ import {
   createEmail, deleteAuthUser, deleteCloudData, friendlyAuthError, loadCloudData,
   resetPassword, saveCloudData, signInEmail, signInWithGoogle, signOutAll, watchAuth,
 } from './src/firebase';
-import { AnimatedBackground, LetterGreeting } from './src/scenery';
-import { TUTORIAL_STEPS, TutorialOverlay, TutorialRect, TutorialWelcome } from './src/tutorial';
+import { AnimatedBackground, LetterGreeting, ThemeParticlesOverlay } from './src/scenery';
+import { TUTORIAL_STEPS, TutorialOverlay, TutorialRect, TutorialStepDef, TutorialWelcome } from './src/tutorial';
+import { WhatsNewCard, WhatsNewInfo, loadWhatsNew, markWhatsNewSeen, newsTutorialSteps } from './src/whatsNew';
 import { AppUpdateFlow, UpdateSettingsItem } from './src/appUpdate';
 import Svg, { Path } from 'react-native-svg';
 
@@ -54,6 +55,14 @@ function FadeSlide({ children, delay = 0, fromX = 0, style }: any) {
     { scale: a.interpolate({ inputRange: [0, 1], outputRange: [0.985, 1] }) },
   ] }]}>{children}</Animated.View>;
 }
+
+/** Cor hex com transparência (opacidade do calendário sem apagar o texto). */
+const withAlpha = (hex: string, alpha: number) => {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${Math.min(1, Math.max(0, alpha))})`;
+};
 
 function Panel({ open, pal, children }: { open: boolean; pal: Palette; children: React.ReactNode }) {
   // Mede o conteúdo fora do fluxo (absolute) para a altura real nunca ficar
@@ -416,6 +425,13 @@ export default function App() {
   const circleRefs = useRef<Record<string, any>>({});
   const panelRef = useRef<any>(null);
   const settingsRefs = useRef<Record<string, any>>({});
+  const themeRefs = useRef<Record<string, any>>({});
+  const settingsScrollRef = useRef<any>(null);
+  const scrollYRef = useRef(0);
+  const settingsScrollYRef = useRef(0);
+  const [tutorialSteps, setTutorialSteps] = useState<TutorialStepDef[]>(TUTORIAL_STEPS);
+  const [whatsNew, setWhatsNew] = useState<WhatsNewInfo | null>(null);
+  const whatsNewChecked = useRef(false);
 
   const data: UserData = account
     ? { ...account.data, hours: { ...account.data.hours, pauseType: effectivePauseType(account.data.hours.pauseType) } }
@@ -641,51 +657,69 @@ export default function App() {
   }, [account, persist]);
 
   const tutorialTargetRef = useCallback((step: number) => {
-    const action = TUTORIAL_STEPS[step]?.action ?? 'welcome';
+    const action = tutorialSteps[step]?.action ?? 'welcome';
     if (action === 'calendar' || action === 'colors') return calendarCardRef.current;
     if (action.startsWith('panel:')) return panelRef.current;
     if (action === 'month') return monthControlsRef.current;
     if (action === 'legend') return legendDetailRef.current;
     if (action === 'gear') return gearRef.current;
     if (action.startsWith('settings:')) return settingsRefs.current[action.split(':')[1]];
+    if (action.startsWith('theme:')) return themeRefs.current[action.split(':')[1]];
     return null;
-  }, []);
+  }, [tutorialSteps]);
 
-  const measureTutorialTarget = useCallback((step: number) => {
+  const measureTutorialTarget = useCallback((step: number, frame = false) => {
     const target = tutorialTargetRef(step);
-    if (!target) { setTutorialRect(null); return; }
+    if (!target) return;
     target.measureInWindow((x: number, y: number, width: number, height: number) => {
-      if (width > 0 && height > 0) setTutorialRect({ x, y, width, height });
+      if (!(width > 0 && height > 0)) return;
+      const action = tutorialSteps[step]?.action ?? '';
+      const inSettings = action.startsWith('settings:') || action.startsWith('theme:');
+      const scroller = inSettings ? settingsScrollRef.current : scrollRef.current;
+      const scrollY = inSettings ? settingsScrollYRef.current : scrollYRef.current;
+      const winH = 800;
+      if (frame && scroller && (y < 110 || y + height > winH - 300)) {
+        const desired = Math.max(0, scrollY + y - Math.max(120, (winH - height) / 3));
+        scroller.scrollTo({ y: desired, animated: true });
+        setTimeout(() => measureTutorialTarget(step), 480);
+        return;
+      }
+      setTutorialRect(prev => (prev && Math.abs(prev.x - x) < 2 && Math.abs(prev.y - y) < 2
+        && Math.abs(prev.width - width) < 2 && Math.abs(prev.height - height) < 2)
+        ? prev : { x, y, width, height });
     });
-  }, [tutorialTargetRef]);
+  }, [tutorialTargetRef, tutorialSteps]);
 
   // Tutorial guiado rápido: rola a tela e abre o painel/Configurações
   // sozinho para mostrar a parte em detalhe, sem corte; boas-vindas
   // (passo 0) não destaca nada.
-  const prepareTutorialStep = useCallback((step: number) => {
-    const action = TUTORIAL_STEPS[step]?.action ?? 'welcome';
-    setTutorialRect(null);
+  const prepareTutorialStep = useCallback((step: number, stepsOverride?: TutorialStepDef[]) => {
+    const steps = stepsOverride ?? tutorialSteps;
+    const action = steps[step]?.action ?? 'welcome';
+    if (!steps[step]?.target) setTutorialRect(null);
     setTutorialStep(step);
     if (action.startsWith('settings:')) {
       setPanel(null);
       setScreenState('settings');
+    } else if (action.startsWith('theme:')) {
+      setPanel(null);
+      setScreenState('theme');
     } else {
       setScreenState('calendar');
       if (action.startsWith('panel:')) setPanel(action.split(':')[1] as PanelId);
       else if (action !== 'gear') setPanel(null);
-      const y = action === 'legend' ? 980 : action === 'calendar' || action === 'colors' ? 300
-        : action === 'month' ? 520 : 0;
-      setTimeout(() => scrollRef.current?.scrollTo({ y, animated: true }), 30);
     }
-    if (step > 0) {
-      setTimeout(() => measureTutorialTarget(step), 330);
-      setTimeout(() => measureTutorialTarget(step), 620);
+    if (steps[step]?.target) {
+      const panelOpening = action.startsWith('panel:');
+      setTimeout(() => measureTutorialTarget(step, true), panelOpening ? 620 : 360);
+      setTimeout(() => measureTutorialTarget(step), panelOpening ? 1150 : 900);
     }
-  }, [measureTutorialTarget]);
+  }, [measureTutorialTarget, tutorialSteps]);
 
-  const openTutorial = useCallback(() => {
+  const openTutorial = useCallback((steps: TutorialStepDef[] = TUTORIAL_STEPS) => {
     screenHistory.current = [];
-    prepareTutorialStep(0);
+    setTutorialSteps(steps);
+    prepareTutorialStep(0, steps);
   }, [prepareTutorialStep]);
 
   const closeTutorial = useCallback(() => {
@@ -700,9 +734,9 @@ export default function App() {
 
   const nextTutorialStep = useCallback(() => {
     if (tutorialStep === null) return;
-    if (tutorialStep >= TUTORIAL_STEPS.length - 1) { closeTutorial(); return; }
+    if (tutorialStep >= tutorialSteps.length - 1) { closeTutorial(); return; }
     prepareTutorialStep(tutorialStep + 1);
-  }, [tutorialStep, closeTutorial, prepareTutorialStep]);
+  }, [tutorialStep, tutorialSteps, closeTutorial, prepareTutorialStep]);
 
   // Automático: instalação/reinstalação OU sair e conectar de novo.
   // Espera a classificação novo/retornando (nuvem) para a boas-vindas.
@@ -710,9 +744,23 @@ export default function App() {
     if (!account || screen !== 'calendar' || tutorialStep !== null) return;
     if (!pendingTutorial.current || pendingTutorial.current.uid !== account.id) return;
     if (!tutorialWelcome) return;
-    const t = setTimeout(openTutorial, 650);
+    const t = setTimeout(() => openTutorial(), 650);
     return () => clearTimeout(t);
   }, [account, screen, tutorialStep, tutorialWelcome, openTutorial]);
+
+  // Card "O que mudou": após atualizar, lê o registro da versão no
+  // GitHub; espera tutorial/login assentarem para não disputar a tela.
+  useEffect(() => {
+    if (!account || screen !== 'calendar' || tutorialStep !== null || whatsNew) return;
+    if (pendingTutorial.current || whatsNewChecked.current) return;
+    if (tutorialSeenThisInstall === null) return;
+    whatsNewChecked.current = true;
+    const t = setTimeout(async () => {
+      const info = await loadWhatsNew(true);
+      if (info) setWhatsNew(info);
+    }, 900);
+    return () => clearTimeout(t);
+  }, [account, screen, tutorialStep, whatsNew, tutorialSeenThisInstall]);
 
   // Voltar do Android/gesto: fecha tutorial/painel, depois volta à página
   // anterior do histórico (qualquer tela atual ou futura via navigate);
@@ -851,24 +899,36 @@ export default function App() {
 
   const bgPhoto = data.background?.mode === 'photo' ? data.background.photoUri : null;
   const bgVeil = Math.min(0.85, Math.max(0.25, data.background?.veil ?? 0.55));
+  const themeAnimOnPhoto = data.background?.themeAnimOnPhoto !== false;
+  const calendarOpacity = Math.min(1, Math.max(0.55, data.background?.calendarOpacity ?? 1));
   const shell = (children: React.ReactNode) => (
     <View style={{ flex: 1, backgroundColor: pal.bg }}>
       {bgPhoto ? (<>
-        <ImageBackground source={{ uri: bgPhoto }} resizeMode="cover"
+        <ImageBackground key={bgPhoto} source={{ uri: bgPhoto }} resizeMode="cover"
           style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }} />
         <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0,
           backgroundColor: pal.bg, opacity: bgVeil }} />
+        {themeAnimOnPhoto && <ThemeParticlesOverlay themeId={theme.id} />}
       </>) : <AnimatedBackground themeId={theme.id} dark={dark} />}
       <StatusBar style={dark ? 'light' : 'dark'} />
-      <FadeSlide key={`${screen}-${data.themeChoice}-${dark ? 'dark' : 'light'}-${bgPhoto ?? 'tema'}`}
+      <FadeSlide key={screen}
         fromX={navDir * 34} style={{ flex: 1 }}>{children}</FadeSlide>
       {tutorialStep !== null && (
         <TutorialOverlay step={tutorialStep} rect={tutorialRect} pal={pal} dark={dark}
-          reducedMotion={reducedMotion} welcome={tutorialWelcome}
+          reducedMotion={reducedMotion} welcome={tutorialWelcome} steps={tutorialSteps}
           onNext={nextTutorialStep} onSkip={closeTutorial} />
       )}
+      {whatsNew && tutorialStep === null && (
+        <WhatsNewCard info={whatsNew} pal={pal} dark={dark} reducedMotion={reducedMotion}
+          onClose={() => { markWhatsNewSeen(); setWhatsNew(null); }}
+          onTutorial={() => {
+            const steps = newsTutorialSteps(whatsNew);
+            markWhatsNewSeen(); setWhatsNew(null);
+            if (steps.length) openTutorial(steps);
+          }} />
+      )}
       <AppUpdateFlow pal={pal} dark={dark} reducedMotion={reducedMotion}
-        enabled={!!account && tutorialStep === null && !pendingTutorial.current} />
+        enabled={!!account && tutorialStep === null && !whatsNew && !pendingTutorial.current} />
     </View>
   );
 
@@ -900,7 +960,8 @@ export default function App() {
             ...defaultData(), ...stripLegacyTutorialSeen(imported),
           } });
         }}
-        onTutorial={openTutorial} settingsRefs={settingsRefs}
+        onTutorial={() => openTutorial()} settingsRefs={settingsRefs} themeRefs={themeRefs}
+        settingsScrollRef={settingsScrollRef} onSettingsScroll={(y: number) => { settingsScrollYRef.current = y; }}
       />,
     );
   }
@@ -921,7 +982,7 @@ export default function App() {
 
   return shell(
     <>
-    <ScrollView ref={scrollRef} scrollEnabled={tutorialStep === null} contentContainerStyle={styles.page}>
+    <ScrollView ref={scrollRef} scrollEnabled={tutorialStep === null} onScroll={e => { scrollYRef.current = e.nativeEvent.contentOffset.y; }} scrollEventThrottle={16} contentContainerStyle={styles.page}>
       <View style={styles.headerRow}>
         <View style={{ flex: 1 }}>
           <Text style={[styles.title, { color: pal.text }]}>Minha Escala</Text>
@@ -966,7 +1027,7 @@ export default function App() {
       <View ref={calendarCardRef} collapsable={false}>
       <Animated.View
         style={[styles.pageCard, {
-          backgroundColor: pal.surface, borderColor: pal.border,
+          backgroundColor: withAlpha(pal.surface, calendarOpacity), borderColor: pal.border,
           opacity: Animated.multiply(scaleFade, monthFade),
           transform: [{ translateX: monthAnim }, { scale: monthScale }],
         }]}>
@@ -1524,7 +1585,37 @@ function LoginScreen({ pal }: any) {
 
 /* ---------- configurações ---------- */
 
-function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, update, cloudStatus, onLogout, onDelete, onImport, onTutorial, settingsRefs }: any) {
+/** Controle deslizante de opacidade (55%–100%): o mínimo garante que
+ *  os números do calendário nunca somem sobre a foto/fundo. */
+function OpacitySlider({ pal, value, onChange }: any) {
+  const [width, setWidth] = useState(0);
+  const setFromX = (x: number) => {
+    if (!width) return;
+    const frac = Math.min(1, Math.max(0, x / width));
+    onChange(Math.round((0.55 + frac * 0.45) * 100) / 100);
+  };
+  const frac = (value - 0.55) / 0.45;
+  return (
+    <View
+      accessibilityRole="adjustable" accessibilityLabel="Opacidade do calendário"
+      accessibilityValue={{ min: 55, max: 100, now: Math.round(value * 100) }}
+      onLayout={e => setWidth(e.nativeEvent.layout.width)}
+      onStartShouldSetResponder={() => true}
+      onMoveShouldSetResponder={() => true}
+      onResponderGrant={e => setFromX(e.nativeEvent.locationX)}
+      onResponderMove={e => setFromX(e.nativeEvent.locationX)}
+      style={{ height: 44, justifyContent: 'center', marginTop: 8 }}>
+      <View style={{ height: 10, borderRadius: 5, backgroundColor: pal.surfaceAlt, overflow: 'hidden' }}>
+        <View style={{ width: `${frac * 100}%`, height: '100%', borderRadius: 5, backgroundColor: pal.primary }} />
+      </View>
+      <View style={{ position: 'absolute', left: `${frac * 100}%`, marginLeft: -13,
+        width: 26, height: 26, borderRadius: 13, backgroundColor: '#ffffff',
+        borderWidth: 3, borderColor: pal.primary, elevation: 3 }} />
+    </View>
+  );
+}
+
+function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, update, cloudStatus, onLogout, onDelete, onImport, onTutorial, settingsRefs, themeRefs, settingsScrollRef, onSettingsScroll }: any) {
   const Header = ({ title, backLabel }: any) => (
     <FadeSlide style={{ marginBottom: 16 }}>
       <Pressable onPress={() => goBack()} hitSlop={10}
@@ -1556,7 +1647,7 @@ function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, u
       ? `Automático · ${resolveTheme('auto').label} agora`
       : themeById(data.themeChoice).label;
     return (
-      <ScrollView contentContainerStyle={styles.page}>
+      <ScrollView ref={settingsScrollRef} onScroll={e => onSettingsScroll?.(e.nativeEvent.contentOffset.y)} scrollEventThrottle={16} contentContainerStyle={styles.page}>
         <Header title="Configurações" backTo="calendar" backLabel="Voltar ao calendário" />
         <MenuItem delay={0} icon="👤" title="Perfil e conta" sub="Informações pessoais, backup e conta" to="profile" refKey="profile" />
         <MenuItem delay={70} icon="🎨" title="Tema e personalização"
@@ -1574,7 +1665,7 @@ function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, u
 
   if (screen === 'theme') {
     return (
-      <ScrollView contentContainerStyle={styles.page}>
+      <ScrollView ref={settingsScrollRef} onScroll={e => onSettingsScroll?.(e.nativeEvent.contentOffset.y)} scrollEventThrottle={16} contentContainerStyle={styles.page}>
         <Header title="Tema e personalização" backTo="settings" backLabel="Voltar para Configurações" />
         <View style={[styles.panel, { backgroundColor: pal.surface, borderColor: pal.border }]}>
           <View style={styles.statRow}>
@@ -1589,10 +1680,11 @@ function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, u
           </View>
         </View>
         <Text style={[styles.label, { color: pal.muted, marginTop: 16 }]}>Fundo do aplicativo</Text>
-        <View style={[styles.panel, { backgroundColor: pal.surface, borderColor: pal.border }]}>
+        <View ref={r => { if (themeRefs) themeRefs.current.background = r; }} collapsable={false}
+          style={[styles.panel, { backgroundColor: pal.surface, borderColor: pal.border }]}>
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <View style={{ flex: 1 }}><Btn ghost={data.background?.mode === 'photo'} label="Fundo do tema" pal={pal}
-              onPress={() => update({ background: { mode: 'theme', photoUri: data.background?.photoUri ?? null, veil: data.background?.veil ?? 0.55 } })} /></View>
+              onPress={() => update({ background: { ...data.background, mode: 'theme' } })} /></View>
             <View style={{ flex: 1 }}><Btn ghost={data.background?.mode !== 'photo'} label="Minha foto" pal={pal}
               onPress={async () => {
                 if (data.background?.photoUri) {
@@ -1605,7 +1697,7 @@ function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, u
                 if (picked.canceled || !picked.assets?.[0]) return;
                 const dest = `${FileSystem.documentDirectory}minha-escala-fundo.jpg`;
                 await FileSystem.copyAsync({ from: picked.assets[0].uri, to: dest });
-                update({ background: { mode: 'photo', photoUri: dest, veil: data.background?.veil ?? 0.55 } });
+                update({ background: { ...data.background, mode: 'photo', photoUri: dest } });
               }} /></View>
           </View>
           {data.background?.mode === 'photo' && data.background.photoUri ? (<>
@@ -1627,13 +1719,48 @@ function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, u
                 if (picked.canceled || !picked.assets?.[0]) return;
                 const dest = `${FileSystem.documentDirectory}minha-escala-fundo-${Date.now()}.jpg`;
                 await FileSystem.copyAsync({ from: picked.assets[0].uri, to: dest });
-                update({ background: { mode: 'photo', photoUri: dest, veil: data.background?.veil ?? 0.55 } });
+                update({ background: { ...data.background, mode: 'photo', photoUri: dest } });
               }} /></View>
           </>) : (
             <Text style={{ color: pal.muted, marginTop: 10 }}>
               O tema continua valendo nas cores; a foto, se escolhida, fica salva neste aparelho.
             </Text>
           )}
+        </View>
+        <View ref={r => { if (themeRefs) themeRefs.current.anim = r; }} collapsable={false}
+          style={[styles.panel, { backgroundColor: pal.surface, borderColor: pal.border, marginTop: 12 }]}>
+          <View style={styles.statRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: pal.text, fontWeight: '700', fontSize: 16 }}>❄️ Animações do tema sobre a foto</Text>
+              <Text style={{ color: pal.muted }}>
+                {data.background?.themeAnimOnPhoto !== false
+                  ? 'Ligado · neve e efeitos do tema aparecem sobre sua foto'
+                  : 'Desligado · só a foto limpa, sem efeitos'}
+              </Text>
+            </View>
+            <Switch value={data.background?.themeAnimOnPhoto !== false}
+              onValueChange={v => update({ background: { ...data.background, themeAnimOnPhoto: v } })}
+              trackColor={{ true: pal.primary }} />
+          </View>
+        </View>
+        <View ref={r => { if (themeRefs) themeRefs.current.opacity = r; }} collapsable={false}
+          style={[styles.panel, { backgroundColor: pal.surface, borderColor: pal.border, marginTop: 12 }]}>
+          <Text style={{ color: pal.text, fontWeight: '700', fontSize: 16 }}>🗓️ Opacidade do calendário</Text>
+          <Text style={{ color: pal.muted, marginTop: 2 }}>
+            {Math.round(Math.min(1, Math.max(0.55, data.background?.calendarOpacity ?? 1)) * 100)}% · deslize para ver mais a foto/fundo ou mais leitura
+          </Text>
+          <OpacitySlider pal={pal}
+            value={Math.min(1, Math.max(0.55, data.background?.calendarOpacity ?? 1))}
+            onChange={(v: number) => update({ background: { ...data.background, calendarOpacity: v } })} />
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+            <Text style={{ color: pal.muted, fontSize: 13 }}>Mais foto</Text>
+            <Text style={{ color: pal.muted, fontSize: 13 }}>Mais leitura</Text>
+          </View>
+          <View style={{ marginTop: 12, borderRadius: 14, padding: 12, borderWidth: 1, borderColor: pal.border,
+            backgroundColor: withAlpha(pal.surface, Math.min(1, Math.max(0.55, data.background?.calendarOpacity ?? 1))) }}>
+            <Text style={{ color: pal.text, fontWeight: '800', textAlign: 'center' }}>Prévia · janeiro de 2027</Text>
+            <Text style={{ color: pal.muted, textAlign: 'center', marginTop: 4 }}>4  5  6  7  8  9  10</Text>
+          </View>
         </View>
         <Text style={[styles.label, { color: pal.muted, marginTop: 16 }]}>Tema do calendário</Text>
         <FadeSlide delay={60}><Pressable onPress={() => update({ themeChoice: 'auto' as ThemeChoice })}
@@ -1671,7 +1798,7 @@ function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, u
 
   if (screen === 'notif') {
     return (
-      <ScrollView contentContainerStyle={styles.page}>
+      <ScrollView ref={settingsScrollRef} onScroll={e => onSettingsScroll?.(e.nativeEvent.contentOffset.y)} scrollEventThrottle={16} contentContainerStyle={styles.page}>
         <Header title="Lembretes" backTo="settings" backLabel="Voltar para Configurações" />
         <View style={[styles.panel, { backgroundColor: pal.surface, borderColor: pal.border }]}>
           <View style={styles.statRow}>
@@ -1726,7 +1853,7 @@ function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, u
   };
   const created = new Date(account.createdAt);
   return (
-    <ScrollView contentContainerStyle={styles.page}>
+    <ScrollView ref={settingsScrollRef} onScroll={e => onSettingsScroll?.(e.nativeEvent.contentOffset.y)} scrollEventThrottle={16} contentContainerStyle={styles.page}>
       <Header title="Perfil e conta" backTo="settings" backLabel="Voltar para Configurações" />
       <View style={[styles.panel, { backgroundColor: pal.surface, borderColor: pal.border, alignItems: 'center' }]}>
         {account.photoURL ? (
