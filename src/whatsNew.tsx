@@ -33,17 +33,19 @@ export interface WhatsNewInfo {
 
 // Notas embutidas da versão atual (fallback offline / antes da release).
 const BUNDLED: Record<string, WhatsNewInfo> = {
-  '1.2.3': {
-    version: '1.2.3',
-    additions: [],
-    improvements: [
-      'Configurações mais simples: Atualização e Como usar viraram cards menores, lado a lado no final da página.',
-      'Personalização sem travadas: deslize da opacidade liso, topo firme ao trocar entre fundo do tema e minha foto, e o card de opacidade só aparece com Minha foto.',
-      'Voltar das opções de tema/fundo para as Configurações sem piscar as informações.',
-      'Extras mais direto: removida a opção rápida de marcar o dia atual; datas extras são adicionadas manualmente.',
-      'Troca de escala sem piscada no calendário, só uma transição bem discreta.',
+  '1.3.0': {
+    version: '1.3.0',
+    additions: [
+      'Reinício depois de atualizar: ao instalar a nova versão, o aplicativo fecha e abre de novo sozinho, já atualizado, mostrando o que mudou.',
+      'Aviso de atualização em segundo plano: mesmo sem abrir o aplicativo por muito tempo, a notificação de nova versão aparece na barra do celular.',
     ],
-    tutorial: [],
+    improvements: [
+      'Opacidade por botões prontos: 60%, 75%, 90% e 100%, animados com anel luminoso igual aos círculos da página inicial, seguindo as cores do tema.',
+    ],
+    tutorial: [
+      { key: 'opacidade', text: 'A opacidade agora é por botões prontos: toque em 60%, 75%, 90% ou 100% e veja na prévia como fica sobre sua foto. O botão escolhido acende com anel luminoso.' },
+      { key: 'atualizacao', text: 'Quando sair uma versão nova, o aviso aparece na barra de notificações mesmo sem abrir o aplicativo. Depois de atualizar, ele fecha e abre de novo sozinho, já na versão nova.' },
+    ],
   },
 };
 

@@ -625,7 +625,13 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => { registerUpdateBackgroundCheck(); }, []);
+  // Já no primeiro uso: registra a verificação em segundo plano e pede
+  // a permissão de notificação, para avisar de versão nova na barra
+  // mesmo se a pessoa passar muito tempo sem abrir o aplicativo.
+  useEffect(() => {
+    registerUpdateBackgroundCheck();
+    prepareUpdateNotifications();
+  }, []);
 
   // Splash nativa some no primeiro conteúdo pronto (cache ou login).
   useEffect(() => {
@@ -1656,11 +1662,9 @@ function LoginScreen({ pal }: any) {
 
 /* ---------- configurações ---------- */
 
-/** Opacidade com prévia REAL ao vivo: arrastar mexe só no estado local
- *  (sem salvar/sincronizar a cada movimento, que era o que travava e
- *  fazia o deslize pular); salva uma vez ao soltar. Filhos sem toque
- *  para a posição ser sempre do trilho, e a rolagem da tela não rouba
- *  o gesto. A prévia é um mini calendário sobre a foto/fundo de verdade. */
+/** Opacidade por botões prontos (60/75/90/100%), com prévia REAL:
+ *  tocar muda a prévia na hora e salva a escolha. A prévia é um mini
+ *  calendário sobre a foto/fundo de verdade. */
 const OpacityPreviewCells = React.memo(function OpacityPreviewCells({ pal, data, py, pm }: any) {
   const first = new Date(py, pm - 1, 1);
   const startOffset = first.getDay();
@@ -1693,25 +1697,65 @@ const OpacityPreviewCells = React.memo(function OpacityPreviewCells({ pal, data,
   </>);
 });
 
+const OPACITY_PRESETS = [0.6, 0.75, 0.9, 1];
+
+/** Botão pronto de opacidade, na mesma linguagem dos círculos da
+ *  página inicial: selecionado acende na cor do tema com anel
+ *  luminoso e halo suave (só fade de 450ms, sem pular); não
+ *  selecionado fica na superfície do tema. */
+function OpacityPresetButton({ value, active, pal, dark, onPress }: any) {
+  const a = useRef(new Animated.Value(active ? 1 : 0)).current;
+  useEffect(() => {
+    Animated.timing(a, {
+      toValue: active ? 1 : 0, duration: 450,
+      easing: Easing.out(Easing.cubic), useNativeDriver: false,
+    }).start();
+  }, [active, a]);
+  const ring = lighten(pal.accent, 0.35);
+  return (
+    <Pressable onPress={onPress} style={{ flex: 1, zIndex: active ? 2 : 1 }}
+      accessibilityRole="button" accessibilityState={{ selected: active }}
+      accessibilityLabel={`Opacidade ${Math.round(value * 100)} por cento${active ? ', selecionada' : ''}`}>
+      <Animated.View pointerEvents="none" style={{
+        position: 'absolute', top: -7, left: -7, right: -7, bottom: -7,
+        borderRadius: 999, borderWidth: 7, borderColor: ring, opacity: Animated.multiply(a, 0.16),
+      }} />
+      <Animated.View pointerEvents="none" style={{
+        position: 'absolute', top: -4, left: -4, right: -4, bottom: -4,
+        borderRadius: 999, borderWidth: 4, borderColor: ring, opacity: Animated.multiply(a, 0.3),
+      }} />
+      <Animated.View style={{
+        aspectRatio: 1, borderRadius: 999, alignItems: 'center', justifyContent: 'center',
+        backgroundColor: a.interpolate({ inputRange: [0, 1], outputRange: [pal.surface, pal.primary] }),
+        borderColor: a.interpolate({ inputRange: [0, 1], outputRange: [pal.border, ring] }),
+        borderWidth: a.interpolate({ inputRange: [0, 1], outputRange: [1, 2.5] }),
+        shadowColor: pal.primary,
+        shadowOpacity: Animated.multiply(a, dark ? 0.85 : 0.55),
+        shadowRadius: 10, shadowOffset: { width: 0, height: 0 },
+        elevation: active ? 6 : 0,
+        transform: [{ scale: a.interpolate({ inputRange: [0, 1], outputRange: [1, 1.04] }) }],
+      }}>
+        <Animated.Text style={{
+          color: a.interpolate({ inputRange: [0, 1], outputRange: [pal.text, pal.onPrimary] }),
+          fontWeight: '800', fontSize: 16,
+        }}>{Math.round(value * 100)}%</Animated.Text>
+        <Animated.Text style={{
+          color: a.interpolate({ inputRange: [0, 1], outputRange: [pal.muted, pal.onPrimary] }),
+          fontSize: 10, fontWeight: '700', marginTop: 1,
+        }}>{value <= 0.6 ? 'Mais foto' : value >= 1 ? 'Mais leitura' : 'Equilíbrio'}</Animated.Text>
+      </Animated.View>
+    </Pressable>
+  );
+}
+
 function OpacityControl({ pal, dark, data, update }: any) {
   const saved = Math.min(1, Math.max(0.55, data.background?.calendarOpacity ?? 1));
   const [draft, setDraft] = useState(saved);
-  const dragging = useRef(false);
-  const widthRef = useRef(0);
-  const trackXRef = useRef(0);
-  const trackRef = useRef<any>(null);
-  useEffect(() => { if (!dragging.current) setDraft(saved); }, [saved]);
-  const fromX = (pageX: number) => {
-    if (!widthRef.current) return;
-    const frac = Math.min(1, Math.max(0, (pageX - trackXRef.current) / widthRef.current));
-    const v = Math.round((0.55 + frac * 0.45) * 100) / 100;
-    setDraft(prev => (prev === v ? prev : v));
+  useEffect(() => { setDraft(saved); }, [saved]);
+  const choose = (v: number) => {
+    setDraft(v);
+    if (v !== saved) update({ background: { ...data.background, calendarOpacity: v } });
   };
-  const commit = () => {
-    dragging.current = false;
-    if (draft !== saved) update({ background: { ...data.background, calendarOpacity: draft } });
-  };
-  const frac = (draft - 0.55) / 0.45;
   const photo = data.background?.mode === 'photo' ? data.background.photoUri : null;
   const veil = Math.min(0.85, Math.max(0.25, data.background?.veil ?? 0.55));
   const [py, pm] = (data.openMonth || '2027-01').split('-').map(Number);
@@ -1731,7 +1775,7 @@ function OpacityControl({ pal, dark, data, update }: any) {
     <View>
       <Text style={{ color: pal.text, fontWeight: '700', fontSize: 16 }}>🗓️ Opacidade do calendário</Text>
       <Text style={{ color: pal.muted, marginTop: 2 }}>
-        {Math.round(draft * 100)}% · deslize e veja na prévia como fica sobre {photo ? 'sua foto' : 'o fundo do tema'}
+        {Math.round(draft * 100)}% · toque em um botão e veja na prévia como fica sobre {photo ? 'sua foto' : 'o fundo do tema'}
       </Text>
       <View style={{ height: 252, borderRadius: 16, overflow: 'hidden', marginTop: 12,
         borderWidth: 1, borderColor: pal.border, backgroundColor: pal.bg }}>
@@ -1743,37 +1787,11 @@ function OpacityControl({ pal, dark, data, update }: any) {
           </ImageBackground>
         ) : preview}
       </View>
-      <View
-        accessibilityRole="adjustable" accessibilityLabel="Opacidade do calendário"
-        accessibilityValue={{ min: 55, max: 100, now: Math.round(draft * 100) }}
-        onAccessibilityAction={e => {
-          const delta = e.nativeEvent.actionName === 'increment' ? 0.05 : -0.05;
-          const v = Math.round(Math.min(1, Math.max(0.55, draft + delta)) * 100) / 100;
-          setDraft(v);
-          update({ background: { ...data.background, calendarOpacity: v } });
-        }}
-        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-        ref={trackRef}
-        onLayout={e => { widthRef.current = e.nativeEvent.layout.width;
-          trackRef.current?.measureInWindow?.((x: number) => { trackXRef.current = x; }); }}
-        onStartShouldSetResponderCapture={() => true}
-        onMoveShouldSetResponderCapture={() => true}
-        onResponderTerminationRequest={() => false}
-        onResponderGrant={e => { dragging.current = true; trackRef.current?.measureInWindow?.((x: number) => { trackXRef.current = x; fromX(e.nativeEvent.pageX); }); }}
-        onResponderMove={e => fromX(e.nativeEvent.pageX)}
-        onResponderRelease={commit}
-        onResponderTerminate={commit}
-        style={{ height: 52, justifyContent: 'center', marginTop: 6 }}>
-        <View pointerEvents="none" style={{ height: 10, borderRadius: 5, backgroundColor: pal.surfaceAlt, overflow: 'hidden' }}>
-          <View style={{ width: `${frac * 100}%`, height: '100%', borderRadius: 5, backgroundColor: pal.primary }} />
-        </View>
-        <View pointerEvents="none" style={{ position: 'absolute', left: `${frac * 100}%`, marginLeft: -14,
-          width: 28, height: 28, borderRadius: 14, backgroundColor: '#ffffff',
-          borderWidth: 3, borderColor: pal.primary, elevation: 3 }} />
-      </View>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-        <Text style={{ color: pal.muted, fontSize: 13 }}>Mais foto</Text>
-        <Text style={{ color: pal.muted, fontSize: 13 }}>Mais leitura</Text>
+      <View style={{ flexDirection: 'row', gap: 14, marginTop: 18, paddingHorizontal: 4 }}>
+        {OPACITY_PRESETS.map(v => (
+          <OpacityPresetButton key={v} value={v} pal={pal} dark={dark}
+            active={Math.abs(draft - v) < 0.001} onPress={() => choose(v)} />
+        ))}
       </View>
     </View>
   );

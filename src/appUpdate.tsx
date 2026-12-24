@@ -19,7 +19,7 @@
 // Qualquer resposta fora desse formato é ignorada em silêncio.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Animated, AppState, Easing, Image, Modal, Platform, Pressable, ScrollView, Text, View,
+  Animated, AppState, BackHandler, Easing, Image, Modal, Platform, Pressable, ScrollView, Text, View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -57,7 +57,7 @@ export interface AppUpdateInfo {
   apkUrl: string;
 }
 
-type Stage = 'hidden' | 'notice' | 'info' | 'downloading' | 'install' | 'error';
+type Stage = 'hidden' | 'notice' | 'info' | 'downloading' | 'install' | 'restarting' | 'error';
 
 const parseVersion = (v: string): number[] | null => {
   const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(v.trim());
@@ -151,7 +151,9 @@ export async function prepareUpdateNotifications() {
     if (Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync('atualizacoes', {
         name: 'Atualizações do aplicativo',
-        importance: Notifications.AndroidImportance.HIGH,
+        importance: Notifications.AndroidImportance.MAX,
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+        vibrationPattern: [0, 250],
       });
     }
     const perm = await Notifications.getPermissionsAsync();
@@ -170,7 +172,9 @@ export async function notifyUpdateAvailable(update: AppUpdateInfo, askPermission
     if (Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync('atualizacoes', {
         name: 'Atualizações do aplicativo',
-        importance: Notifications.AndroidImportance.HIGH,
+        importance: Notifications.AndroidImportance.MAX,
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+        vibrationPattern: [0, 250],
       });
     }
     let status = (await Notifications.getPermissionsAsync()).status;
@@ -183,13 +187,13 @@ export async function notifyUpdateAvailable(update: AppUpdateInfo, askPermission
         title: 'Nova versão do Minha Escala disponível',
         body: `Versão ${update.version} — toque para ver e atualizar dentro do aplicativo.`,
         data: { type: 'app-update', version: update.version },
+        priority: Notifications.AndroidNotificationPriority.MAX,
+        color: GREEN,
       },
       identifier: `minha-escala-update-${update.version}`,
-      trigger: {
-        type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
-        seconds: 1,
-        channelId: 'atualizacoes',
-      } as any,
+      trigger: Platform.OS === 'android'
+        ? ({ channelId: 'atualizacoes' } as any)
+        : null,
     });
     await AsyncStorage.setItem(NOTIFIED_KEY, update.version).catch(() => {});
   } catch {}
@@ -211,7 +215,7 @@ export async function registerUpdateBackgroundCheck() {
   try {
     const status = await BackgroundTask.getStatusAsync();
     if (status === BackgroundTask.BackgroundTaskStatus.Available) {
-      await BackgroundTask.registerTaskAsync(UPDATE_TASK, { minimumInterval: 6 * 60 });
+      await BackgroundTask.registerTaskAsync(UPDATE_TASK, { minimumInterval: 60 });
     }
   } catch {}
 }
@@ -336,6 +340,8 @@ export function AppUpdateFlow({ pal, dark, reducedMotion, enabled, onUpdateFound
   const downloadRef = useRef<FileSystem.DownloadResumable | null>(null);
   const cancelledRef = useRef(false);
   const downloadedUriRef = useRef<string | null>(null);
+  const awaitingInstallReturnRef = useRef(false);
+  const sawBackgroundRef = useRef(false);
   const lastShownBytesRef = useRef(-1);
 
   // Animação suave de entrada de cada card (fade + subida leve).
@@ -487,6 +493,35 @@ export function AppUpdateFlow({ pal, dark, reducedMotion, enabled, onUpdateFound
     return () => { sub.remove(); if (openUpdateListener === open) openUpdateListener = null; };
   }, []);
 
+  // Reinício depois de atualizar (pedido do Gabriel): ao voltar da
+  // tela do instalador do Android, o aplicativo fecha e abre de novo
+  // sozinho, já na versão nova, e abre mostrando o "O que mudou".
+  // Se o Android já tiver encerrado o processo durante a instalação,
+  // a abertura seguinte mostra o card do mesmo jeito.
+  const restartApp = useCallback(async () => {
+    try {
+      await IntentLauncher.startActivityAsync('android.intent.action.MAIN', {
+        category: 'android.intent.category.LAUNCHER',
+        packageName: PACKAGE_NAME,
+        flags: 268435456 | 32768 | 67108864, // NEW_TASK | CLEAR_TASK | CLEAR_TOP
+      });
+    } catch {}
+    setTimeout(() => { try { BackHandler.exitApp(); } catch {} }, 400);
+  }, []);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', st => {
+      if (!awaitingInstallReturnRef.current) return;
+      if (st === 'background' || st === 'inactive') { sawBackgroundRef.current = true; return; }
+      if (st === 'active' && sawBackgroundRef.current) {
+        awaitingInstallReturnRef.current = false;
+        sawBackgroundRef.current = false;
+        setStage('restarting');
+        setTimeout(restartApp, 1100);
+      }
+    });
+    return () => sub.remove();
+  }, [restartApp]);
+
   const dismissVersion = useCallback(async () => {
     if (update) {
       await AsyncStorage.setItem(DISMISSED_KEY, update.version).catch(() => {});
@@ -571,6 +606,8 @@ export function AppUpdateFlow({ pal, dark, reducedMotion, enabled, onUpdateFound
     setInstallError('');
     try {
       const contentUri = await FileSystem.getContentUriAsync(fileUri);
+      awaitingInstallReturnRef.current = true;
+      sawBackgroundRef.current = false;
       // Instalador do Android: ele pede a confirmação final e, na
       // primeira vez, a permissão para o Minha Escala instalar
       // aplicativos. Instala por cima, mantendo conta e dados.
@@ -579,9 +616,10 @@ export function AppUpdateFlow({ pal, dark, reducedMotion, enabled, onUpdateFound
         type: 'application/vnd.android.package-archive',
         flags: 1 | 268435456, // GRANT_READ_URI_PERMISSION | ACTIVITY_NEW_TASK
       });
-      // Voltou sem instalar (cancelou na tela do Android): o card
-      // continua aqui para tentar de novo ou tocar em Depois.
+      // Ao voltar da tela do Android, o efeito acima reinicia o
+      // aplicativo (fecha e abre de novo) para aplicar a atualização.
     } catch {
+      awaitingInstallReturnRef.current = false;
       if (aliveRef.current) {
         setInstallError(
           'O Android não abriu o instalador. Na primeira vez ele pede ' +
@@ -879,9 +917,10 @@ export function AppUpdateFlow({ pal, dark, reducedMotion, enabled, onUpdateFound
                   color: mutedColor, fontSize: 14, lineHeight: 20,
                   textAlign: 'center', marginTop: 10,
                 }}>
-                O Android vai pedir a confirmação final. Na primeira vez, ele
-                também pode pedir permissão para o Minha Escala instalar
-                aplicativos.
+                O Android vai pedir a confirmação final. Depois de instalar,
+                o aplicativo fecha e abre de novo sozinho, já atualizado.
+                Na primeira vez, o Android também pode pedir permissão para
+                o Minha Escala instalar aplicativos.
               </Text>
               {installError ? (
                 <>
@@ -917,6 +956,36 @@ export function AppUpdateFlow({ pal, dark, reducedMotion, enabled, onUpdateFound
                   onPress={dismissVersion}
                 />
               </View>
+            </>
+          )}
+
+          {stage === 'restarting' && (
+            <>
+              <Animated.View
+                style={{
+                  alignSelf: 'center', width: 76, height: 76, borderRadius: 38,
+                  backgroundColor: GREEN, borderWidth: 3, borderColor: GOLD,
+                  alignItems: 'center', justifyContent: 'center',
+                  transform: [{ scale: checkPop }],
+                }}>
+                <Text style={{ color: '#ffffff', fontWeight: '800', fontSize: 38, lineHeight: 42 }}>
+                  ✓
+                </Text>
+              </Animated.View>
+              <Text
+                style={{
+                  color: titleColor, fontWeight: '800', fontSize: 25, lineHeight: 30,
+                  textAlign: 'center', marginTop: 16,
+                }}>
+                Atualizando…
+              </Text>
+              <Text
+                style={{
+                  color: bodyColor, fontSize: 16, lineHeight: 23,
+                  textAlign: 'center', marginTop: 8,
+                }}>
+                O aplicativo vai fechar e abrir de novo, já na versão {update.version}.
+              </Text>
             </>
           )}
 

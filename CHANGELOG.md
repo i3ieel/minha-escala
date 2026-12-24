@@ -10,6 +10,21 @@ O APK de cada versão publicada fica na
 
 ---
 
+## [1.3.0] — 24 de dezembro de 2026
+
+### Adições
+- Reinício depois de atualizar: ao instalar a nova versão, o aplicativo fecha e abre de novo sozinho, já atualizado, mostrando o que mudou.
+- Aviso de atualização em segundo plano: mesmo sem abrir o aplicativo por muito tempo, a notificação de nova versão aparece na barra do celular (permissão pedida no primeiro uso, uma vez por versão).
+
+### Melhorias
+- Opacidade por botões prontos: 60%, 75%, 90% e 100%, animados com anel luminoso igual aos círculos da página inicial, seguindo as cores do tema.
+
+### Tutorial das novidades
+- opacidade: A opacidade agora é por botões prontos: toque em 60%, 75%, 90% ou 100% e veja na prévia como fica sobre sua foto. O botão escolhido acende com anel luminoso.
+- atualizacao: Quando sair uma versão nova, o aviso aparece na barra de notificações mesmo sem abrir o aplicativo. Depois de atualizar, ele fecha e abre de novo sozinho, já na versão nova.
+
+---
+
 ## [1.2.3] — 24 de dezembro de 2026
 
 ### Melhorias
