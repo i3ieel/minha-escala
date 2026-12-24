@@ -220,7 +220,7 @@ export async function registerUpdateBackgroundCheck() {
 let openUpdateListener: (() => void) | null = null;
 export function requestUpdateFlowOpen() { openUpdateListener?.(); }
 
-export function UpdateSettingsItem({ pal, dark }: { pal: Palette; dark: boolean }) {
+export function UpdateSettingsItem({ pal, dark, compact = false }: { pal: Palette; dark: boolean; compact?: boolean }) {
   const [status, setStatus] = useState<'checking' | 'latest' | 'available' | 'offline'>('checking');
   const [found, setFound] = useState<AppUpdateInfo | null>(null);
   const check = useCallback(async (force: boolean) => {
@@ -231,6 +231,25 @@ export function UpdateSettingsItem({ pal, dark }: { pal: Palette; dark: boolean 
     if (u) notifyUpdateAvailable(u, true);
   }, []);
   useEffect(() => { check(false); }, [check]);
+  if (compact) {
+    return (
+      <View style={{ flex: 1, backgroundColor: pal.surface, borderColor: pal.border, borderWidth: 1,
+        borderRadius: 18, padding: 14 }}>
+        <Text style={{ fontSize: 22 }}>⬆️</Text>
+        <Text style={{ color: pal.text, fontWeight: '700', fontSize: 15, marginTop: 6 }}>Atualização</Text>
+        <Text style={{ color: pal.muted, fontSize: 12.5, marginTop: 2 }}>
+          {status === 'checking' ? `Versão ${CURRENT_VERSION} · verificando…`
+            : status === 'available' && found ? `Nova versão ${found.version} disponível`
+            : `Versão ${CURRENT_VERSION} · mais recente`}
+        </Text>
+        <View style={{ marginTop: 10 }}>
+          {status === 'available'
+            ? <UpdateButton label="Visualizar" primary pal={pal} dark={dark} onPress={requestUpdateFlowOpen} />
+            : <UpdateButton label="Verificar" pal={pal} dark={dark} onPress={() => check(true)} />}
+        </View>
+      </View>
+    );
+  }
   return (
     <View style={{ backgroundColor: pal.surface, borderColor: pal.border, borderWidth: 1,
       borderRadius: 18, padding: 16, marginBottom: 10 }}>

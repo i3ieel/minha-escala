@@ -33,14 +33,15 @@ export interface WhatsNewInfo {
 
 // Notas embutidas da versão atual (fallback offline / antes da release).
 const BUNDLED: Record<string, WhatsNewInfo> = {
-  '1.2.2': {
-    version: '1.2.2',
+  '1.2.3': {
+    version: '1.2.3',
     additions: [],
     improvements: [
-      'Ordem certa da atualização: primeiro o card de nova versão ao abrir, com aviso na barra de notificações; o card O que mudou só aparece depois de instalar a nova versão.',
-      'Aviso de nova versão automático ao abrir e em segundo plano, sem precisar buscar nas Configurações.',
-      'Card de nova versão menor, com rolagem para ver todas as informações.',
-      'Tutorial protegido: não fecha mais o aplicativo, sem telas sobrepostas, inclusive abrindo pelas Configurações.',
+      'Configurações mais simples: Atualização e Como usar viraram cards menores, lado a lado no final da página.',
+      'Personalização sem travadas: deslize da opacidade liso, topo firme ao trocar entre fundo do tema e minha foto, e o card de opacidade só aparece com Minha foto.',
+      'Voltar das opções de tema/fundo para as Configurações sem piscar as informações.',
+      'Extras mais direto: removida a opção rápida de marcar o dia atual; datas extras são adicionadas manualmente.',
+      'Troca de escala sem piscada no calendário, só uma transição bem discreta.',
     ],
     tutorial: [],
   },

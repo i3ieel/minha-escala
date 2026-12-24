@@ -42,14 +42,14 @@ type PanelId = 'escala' | 'extras' | 'resumo' | 'horas' | 'clima' | null;
 
 /** Transição padrão do app (todas as telas/menus/cards futuros):
  *  fade + deslize suave + leve escala, sem salto. */
-function FadeSlide({ children, delay = 0, fromX = 0, style, instant = false }: any) {
-  const a = useRef(new Animated.Value(instant ? 1 : 0)).current;
+function FadeSlide({ children, delay = 0, fromX = 0, style, instant = false, duration = 520, startOpacity = 0 }: any) {
+  const a = useRef(new Animated.Value(instant ? 1 : startOpacity)).current;
   useEffect(() => {
     if (instant) { a.setValue(1); return; }
-    const anim = Animated.timing(a, { toValue: 1, duration: 520, delay,
+    const anim = Animated.timing(a, { toValue: 1, duration, delay,
       easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: true });
     anim.start(); return () => anim.stop();
-  }, [a, delay, instant]);
+  }, [a, delay, instant, duration]);
   return <Animated.View style={[style, { opacity: a, transform: [
     { translateX: a.interpolate({ inputRange: [0, 1], outputRange: [fromX, 0] }) },
     { translateY: a.interpolate({ inputRange: [0, 1], outputRange: [18, 0] }) },
@@ -867,8 +867,8 @@ export default function App() {
 
   useEffect(() => {
     if (prevScale.current && prevScale.current !== data.scaleId) {
-      scaleFade.setValue(0.25);
-      Animated.timing(scaleFade, { toValue: 1, duration: 450, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+      scaleFade.setValue(0.92);
+      Animated.timing(scaleFade, { toValue: 1, duration: 280, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
     }
     prevScale.current = data.scaleId;
   }, [data.scaleId, scaleFade]);
@@ -972,7 +972,7 @@ export default function App() {
   const bgPhoto = data.background?.mode === 'photo' ? data.background.photoUri : null;
   const bgVeil = Math.min(0.85, Math.max(0.25, data.background?.veil ?? 0.55));
   const themeAnimOnPhoto = data.background?.themeAnimOnPhoto !== false;
-  const calendarOpacity = Math.min(1, Math.max(0.55, data.background?.calendarOpacity ?? 1));
+  const calendarOpacity = bgPhoto ? Math.min(1, Math.max(0.55, data.background?.calendarOpacity ?? 1)) : 1;
   const shell = (children: React.ReactNode) => (
     <View style={{ flex: 1, backgroundColor: pal.bg }}>
       {bgPhoto ? (<>
@@ -984,7 +984,8 @@ export default function App() {
       </>) : <AnimatedBackground themeId={theme.id} dark={dark} />}
       <StatusBar style={dark ? 'light' : 'dark'} />
       <FadeSlide key={screen} instant={tutorialActive}
-        fromX={navDir * 34} style={{ flex: 1 }}>{children}</FadeSlide>
+        duration={navDir < 0 ? 190 : 420} startOpacity={navDir < 0 ? 0.72 : 0}
+        fromX={navDir * (navDir < 0 ? 14 : 34)} style={{ flex: 1 }}>{children}</FadeSlide>
       {tutorialActive && tutorialStep !== null && (
         <TutorialErrorBoundary onClose={closeTutorial}>
           <TutorialOverlay step={tutorialStep} rect={tutorialRect} pal={pal} dark={dark}
@@ -1203,11 +1204,6 @@ function ExtrasPanel({ pal, data, update, selected }: any) {
             setShowPicker(false);
             if (event.type === 'set' && date) add(iso(date));
           }} />
-      )}
-      {selected && !data.extras.includes(selected) && (
-        <View style={{ marginTop: 8 }}>
-          <Btn ghost label={`Marcar ${fmtBR(selected)} como data extra`} pal={pal} onPress={() => add(selected)} />
-        </View>
       )}
       {data.extras.length === 0
         ? <Text style={{ color: pal.muted, marginTop: 14 }}>Nenhuma data extra ainda.</Text>
@@ -1665,15 +1661,49 @@ function LoginScreen({ pal }: any) {
  *  fazia o deslize pular); salva uma vez ao soltar. Filhos sem toque
  *  para a posição ser sempre do trilho, e a rolagem da tela não rouba
  *  o gesto. A prévia é um mini calendário sobre a foto/fundo de verdade. */
+const OpacityPreviewCells = React.memo(function OpacityPreviewCells({ pal, data, py, pm }: any) {
+  const first = new Date(py, pm - 1, 1);
+  const startOffset = first.getDay();
+  const cells = Array.from({ length: 42 }, (_, i) => new Date(py, pm - 1, i - startOffset + 1));
+  return (<>
+    <View style={{ flexDirection: 'row', marginTop: 8 }}>
+      {WEEKDAYS.map(d => (
+        <Text key={d} style={{ flex: 1, textAlign: 'center', color: pal.muted, fontSize: 11, fontWeight: '700' }}>{d}</Text>
+      ))}
+    </View>
+    {Array.from({ length: 6 }, (_, r) => (
+      <View key={r} style={{ flexDirection: 'row', gap: 4, marginTop: 4 }}>
+        {cells.slice(r * 7, r * 7 + 7).map((date, c) => {
+          const kind = dayKind(date, data);
+          const hol = !!holidayName(date);
+          const inMonth = date.getMonth() === pm - 1;
+          const bg = hol && kind === 'work' ? pal.holidayWork
+            : kind === 'work' ? pal.work : kind === 'off' ? pal.off : pal.before;
+          const fg = kind === 'work' || hol ? pal.workText : pal.offText;
+          return (
+            <View key={c} style={{ flex: 1, aspectRatio: 1.15, borderRadius: 7,
+              backgroundColor: bg, opacity: inMonth ? 1 : 0.35,
+              alignItems: 'center', justifyContent: 'center' }}>
+              <Text style={{ color: fg, fontWeight: '800', fontSize: 12 }}>{date.getDate()}</Text>
+            </View>
+          );
+        })}
+      </View>
+    ))}
+  </>);
+});
+
 function OpacityControl({ pal, dark, data, update }: any) {
   const saved = Math.min(1, Math.max(0.55, data.background?.calendarOpacity ?? 1));
   const [draft, setDraft] = useState(saved);
   const dragging = useRef(false);
   const widthRef = useRef(0);
+  const trackXRef = useRef(0);
+  const trackRef = useRef<any>(null);
   useEffect(() => { if (!dragging.current) setDraft(saved); }, [saved]);
-  const fromX = (x: number) => {
+  const fromX = (pageX: number) => {
     if (!widthRef.current) return;
-    const frac = Math.min(1, Math.max(0, x / widthRef.current));
+    const frac = Math.min(1, Math.max(0, (pageX - trackXRef.current) / widthRef.current));
     const v = Math.round((0.55 + frac * 0.45) * 100) / 100;
     setDraft(prev => (prev === v ? prev : v));
   };
@@ -1685,9 +1715,7 @@ function OpacityControl({ pal, dark, data, update }: any) {
   const photo = data.background?.mode === 'photo' ? data.background.photoUri : null;
   const veil = Math.min(0.85, Math.max(0.25, data.background?.veil ?? 0.55));
   const [py, pm] = (data.openMonth || '2027-01').split('-').map(Number);
-  const first = new Date(py, pm - 1, 1);
-  const startOffset = first.getDay();
-  const cells = Array.from({ length: 42 }, (_, i) => new Date(py, pm - 1, i - startOffset + 1));
+  const photoSource = useMemo(() => (photo ? { uri: photo } : null), [photo]);
   const preview = (
     <View style={{ flex: 1, padding: 12, justifyContent: 'center' }}>
       <View style={{ borderRadius: 16, padding: 12, borderWidth: 1, borderColor: pal.border,
@@ -1695,30 +1723,7 @@ function OpacityControl({ pal, dark, data, update }: any) {
         <Text style={{ color: pal.text, fontWeight: '800', textAlign: 'center', fontSize: 16 }}>
           {MONTHS[pm - 1]} de {py}
         </Text>
-        <View style={{ flexDirection: 'row', marginTop: 8 }}>
-          {WEEKDAYS.map(d => (
-            <Text key={d} style={{ flex: 1, textAlign: 'center', color: pal.muted, fontSize: 11, fontWeight: '700' }}>{d}</Text>
-          ))}
-        </View>
-        {Array.from({ length: 6 }, (_, r) => (
-          <View key={r} style={{ flexDirection: 'row', gap: 4, marginTop: 4 }}>
-            {cells.slice(r * 7, r * 7 + 7).map((date, c) => {
-              const kind = dayKind(date, data);
-              const hol = !!holidayName(date);
-              const inMonth = date.getMonth() === pm - 1;
-              const bg = hol && kind === 'work' ? pal.holidayWork
-                : kind === 'work' ? pal.work : kind === 'off' ? pal.off : pal.before;
-              const fg = kind === 'work' || hol ? pal.workText : pal.offText;
-              return (
-                <View key={c} style={{ flex: 1, aspectRatio: 1.15, borderRadius: 7,
-                  backgroundColor: bg, opacity: inMonth ? 1 : 0.35,
-                  alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ color: fg, fontWeight: '800', fontSize: 12 }}>{date.getDate()}</Text>
-                </View>
-              );
-            })}
-          </View>
-        ))}
+        <OpacityPreviewCells pal={pal} data={data} py={py} pm={pm} />
       </View>
     </View>
   );
@@ -1731,7 +1736,7 @@ function OpacityControl({ pal, dark, data, update }: any) {
       <View style={{ height: 252, borderRadius: 16, overflow: 'hidden', marginTop: 12,
         borderWidth: 1, borderColor: pal.border, backgroundColor: pal.bg }}>
         {photo ? (
-          <ImageBackground source={{ uri: photo }} resizeMode="cover" style={{ flex: 1 }}>
+          <ImageBackground source={photoSource as any} resizeMode="cover" style={{ flex: 1 }}>
             <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0,
               backgroundColor: pal.bg, opacity: veil }} />
             {preview}
@@ -1748,12 +1753,14 @@ function OpacityControl({ pal, dark, data, update }: any) {
           update({ background: { ...data.background, calendarOpacity: v } });
         }}
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-        onLayout={e => { widthRef.current = e.nativeEvent.layout.width; }}
+        ref={trackRef}
+        onLayout={e => { widthRef.current = e.nativeEvent.layout.width;
+          trackRef.current?.measureInWindow?.((x: number) => { trackXRef.current = x; }); }}
         onStartShouldSetResponderCapture={() => true}
         onMoveShouldSetResponderCapture={() => true}
         onResponderTerminationRequest={() => false}
-        onResponderGrant={e => { dragging.current = true; fromX(e.nativeEvent.locationX); }}
-        onResponderMove={e => fromX(e.nativeEvent.locationX)}
+        onResponderGrant={e => { dragging.current = true; trackRef.current?.measureInWindow?.((x: number) => { trackXRef.current = x; fromX(e.nativeEvent.pageX); }); }}
+        onResponderMove={e => fromX(e.nativeEvent.pageX)}
         onResponderRelease={commit}
         onResponderTerminate={commit}
         style={{ height: 52, justifyContent: 'center', marginTop: 6 }}>
@@ -1772,8 +1779,7 @@ function OpacityControl({ pal, dark, data, update }: any) {
   );
 }
 
-function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, update, cloudStatus, onLogout, onDelete, onImport, onTutorial, settingsRefs, themeRefs, settingsScrollRef, onSettingsScroll, tutorialActive }: any) {
-  const Header = ({ title, backLabel }: any) => (
+  function SettingsHeader({ title, backLabel, pal, goBack, tutorialActive }: any) { return (
     <FadeSlide instant={tutorialActive} style={{ marginBottom: 16 }}>
       <Pressable onPress={() => goBack()} hitSlop={10}
         style={({ pressed }: any) => ({ opacity: pressed ? 0.65 : 1, transform: [{ translateX: pressed ? -3 : 0 }] })}>
@@ -1782,7 +1788,8 @@ function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, u
       <Text style={[styles.title, { color: pal.text, marginTop: 8 }]}>{title}</Text>
     </FadeSlide>
   );
-  const MenuItem = ({ icon, title, sub, to, onPress, delay = 0, refKey }: any) => (
+}
+  function SettingsMenuItem({ icon, title, sub, to, onPress, delay = 0, refKey, pal, navigate, settingsRefs, tutorialActive }: any) { return (
     <View ref={r => { if (refKey && settingsRefs) settingsRefs.current[refKey] = r; }} collapsable={false}>
     <FadeSlide delay={delay} instant={tutorialActive}>
     <Pressable onPress={() => (onPress ? onPress() : navigate(to))}
@@ -1798,24 +1805,38 @@ function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, u
     </FadeSlide>
     </View>
   );
+}
 
+function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, update, cloudStatus, onLogout, onDelete, onImport, onTutorial, settingsRefs, themeRefs, settingsScrollRef, onSettingsScroll, tutorialActive }: any) {
   if (screen === 'settings') {
     const themeLabel = data.themeChoice === 'auto'
       ? `Automático · ${resolveTheme('auto').label} agora`
       : themeById(data.themeChoice).label;
     return (
       <ScrollView ref={settingsScrollRef} onScroll={e => onSettingsScroll?.(e.nativeEvent.contentOffset.y)} scrollEventThrottle={16} contentContainerStyle={styles.page}>
-        <Header title="Configurações" backTo="calendar" backLabel="Voltar ao calendário" />
-        <MenuItem delay={0} icon="👤" title="Perfil e conta" sub="Informações pessoais, backup e conta" to="profile" refKey="profile" />
-        <MenuItem delay={70} icon="🎨" title="Tema e personalização"
+        <SettingsHeader pal={pal} goBack={goBack} tutorialActive={tutorialActive} title="Configurações" backTo="calendar" backLabel="Voltar ao calendário" />
+        <SettingsMenuItem pal={pal} navigate={navigate} settingsRefs={settingsRefs} tutorialActive={tutorialActive} icon="👤" title="Perfil e conta" sub="Informações pessoais, backup e conta" to="profile" refKey="profile" />
+        <SettingsMenuItem pal={pal} navigate={navigate} settingsRefs={settingsRefs} tutorialActive={tutorialActive} icon="🎨" title="Tema e personalização"
           sub={`${themeLabel}${dark ? ' · modo escuro' : ''}${data.background?.mode === 'photo' ? ' · minha foto' : ''}`} to="theme" refKey="theme" />
-        <MenuItem delay={140} icon="🔔" title="Lembretes"
+        <SettingsMenuItem pal={pal} navigate={navigate} settingsRefs={settingsRefs} tutorialActive={tutorialActive} icon="🔔" title="Lembretes"
           sub={data.notif.enabled ? `Ligado · véspera às ${data.notif.time}` : 'Desligado'} to="notif" refKey="notif" />
-        <View ref={r => { if (settingsRefs) settingsRefs.current.update = r; }} collapsable={false}>
-          <FadeSlide delay={210} instant={tutorialActive}><UpdateSettingsItem pal={pal} dark={dark} /></FadeSlide>
+        <View style={{ flexDirection: 'row', gap: 10, alignItems: 'stretch' }}>
+          <View ref={r => { if (settingsRefs) settingsRefs.current.update = r; }} collapsable={false} style={{ flex: 1 }}>
+            <FadeSlide instant={tutorialActive} style={{ flex: 1 }}><UpdateSettingsItem compact pal={pal} dark={dark} /></FadeSlide>
+          </View>
+          <View ref={r => { if (settingsRefs) settingsRefs.current.tutorial = r; }} collapsable={false} style={{ flex: 1 }}>
+            <FadeSlide instant={tutorialActive} style={{ flex: 1 }}>
+              <Pressable onPress={onTutorial} accessibilityRole="button" accessibilityLabel="Como usar"
+                style={({ pressed }: any) => [{ flex: 1, backgroundColor: pal.surface, borderColor: pal.border, borderWidth: 1,
+                  borderRadius: 18, padding: 14, opacity: pressed ? 0.88 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] }]}>
+                <Text style={{ fontSize: 22 }}>🎓</Text>
+                <Text style={{ color: pal.text, fontWeight: '700', fontSize: 15, marginTop: 6 }}>Como usar</Text>
+                <Text style={{ color: pal.muted, fontSize: 12.5, marginTop: 2 }}>Rever o tutorial guiado</Text>
+                <Text style={{ color: pal.primary, fontWeight: '800', fontSize: 13, marginTop: 10 }}>Abrir ›</Text>
+              </Pressable>
+            </FadeSlide>
+          </View>
         </View>
-        <MenuItem delay={280} icon="🎓" title="Como usar"
-          sub="Rever o tutorial guiado do aplicativo" onPress={onTutorial} refKey="tutorial" />
       </ScrollView>
     );
   }
@@ -1823,7 +1844,7 @@ function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, u
   if (screen === 'theme') {
     return (
       <ScrollView ref={settingsScrollRef} onScroll={e => onSettingsScroll?.(e.nativeEvent.contentOffset.y)} scrollEventThrottle={16} contentContainerStyle={styles.page}>
-        <Header title="Tema e personalização" backTo="settings" backLabel="Voltar para Configurações" />
+        <SettingsHeader pal={pal} goBack={goBack} tutorialActive={tutorialActive} title="Tema e personalização" backTo="settings" backLabel="Voltar para Configurações" />
         <View style={[styles.panel, { backgroundColor: pal.surface, borderColor: pal.border }]}>
           <View style={styles.statRow}>
             <View style={{ flex: 1 }}>
@@ -1900,12 +1921,14 @@ function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, u
               trackColor={{ true: pal.primary }} />
           </View>
         </View>
+        {data.background?.mode === 'photo' && (
         <View ref={r => { if (themeRefs) themeRefs.current.opacity = r; }} collapsable={false}
           style={[styles.panel, { backgroundColor: pal.surface, borderColor: pal.border, marginTop: 12 }]}>
           <OpacityControl pal={pal} dark={dark} data={data} update={update} />
         </View>
+        )}
         <Text style={[styles.label, { color: pal.muted, marginTop: 16 }]}>Tema do calendário</Text>
-        <FadeSlide delay={60} instant={tutorialActive}><Pressable onPress={() => update({ themeChoice: 'auto' as ThemeChoice })}
+        <FadeSlide instant={tutorialActive}><Pressable onPress={() => update({ themeChoice: 'auto' as ThemeChoice })}
           style={({ pressed }: any) => [styles.menuItem, { opacity: pressed ? 0.88 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] }, { backgroundColor: pal.surface, borderColor: data.themeChoice === 'auto' ? pal.primary : pal.border, borderWidth: data.themeChoice === 'auto' ? 2 : 1 }]}>
           <Text style={{ fontSize: 22 }}>✨</Text>
           <View style={{ flex: 1 }}>
@@ -1917,7 +1940,7 @@ function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, u
           {data.themeChoice === 'auto' && <Text style={{ color: pal.primary, fontWeight: '800' }}>✓</Text>}
         </Pressable></FadeSlide>
         {THEMES.map((t, ti) => (
-          <FadeSlide key={t.id} delay={100 + ti * 55} instant={tutorialActive}>
+          <FadeSlide key={t.id} instant={tutorialActive}>
           <Pressable onPress={() => update({ themeChoice: t.id as ThemeChoice })}
             style={({ pressed }: any) => [styles.menuItem, { opacity: pressed ? 0.88 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] }, { backgroundColor: pal.surface, borderColor: data.themeChoice === t.id ? pal.primary : pal.border, borderWidth: data.themeChoice === t.id ? 2 : 1 }]}>
             <Text style={{ fontSize: 22 }}>{t.attraction || '🟢'}</Text>
@@ -1941,7 +1964,7 @@ function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, u
   if (screen === 'notif') {
     return (
       <ScrollView ref={settingsScrollRef} onScroll={e => onSettingsScroll?.(e.nativeEvent.contentOffset.y)} scrollEventThrottle={16} contentContainerStyle={styles.page}>
-        <Header title="Lembretes" backTo="settings" backLabel="Voltar para Configurações" />
+        <SettingsHeader pal={pal} goBack={goBack} tutorialActive={tutorialActive} title="Lembretes" backTo="settings" backLabel="Voltar para Configurações" />
         <View style={[styles.panel, { backgroundColor: pal.surface, borderColor: pal.border }]}>
           <View style={styles.statRow}>
             <View style={{ flex: 1 }}>
@@ -1996,7 +2019,7 @@ function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, u
   const created = new Date(account.createdAt);
   return (
     <ScrollView ref={settingsScrollRef} onScroll={e => onSettingsScroll?.(e.nativeEvent.contentOffset.y)} scrollEventThrottle={16} contentContainerStyle={styles.page}>
-      <Header title="Perfil e conta" backTo="settings" backLabel="Voltar para Configurações" />
+      <SettingsHeader pal={pal} goBack={goBack} tutorialActive={tutorialActive} title="Perfil e conta" backTo="settings" backLabel="Voltar para Configurações" />
       <View style={[styles.panel, { backgroundColor: pal.surface, borderColor: pal.border, alignItems: 'center' }]}>
         {account.photoURL ? (
           <Image source={{ uri: account.photoURL }} style={styles.avatar} />

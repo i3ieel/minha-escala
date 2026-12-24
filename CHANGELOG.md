@@ -10,6 +10,17 @@ O APK de cada versão publicada fica na
 
 ---
 
+## [1.2.3] — 24 de dezembro de 2026
+
+### Melhorias
+- Configurações mais simples: Atualização e Como usar viraram cards menores, lado a lado no final da página.
+- Personalização sem travadas: deslize da opacidade liso, topo firme ao trocar entre fundo do tema e minha foto, e o card de opacidade só aparece com Minha foto.
+- Voltar das opções de tema/fundo para as Configurações sem piscar as informações.
+- Extras mais direto: removida a opção rápida de marcar o dia atual; datas extras são adicionadas manualmente.
+- Troca de escala sem piscada no calendário, só uma transição bem discreta.
+
+---
+
 ## [1.2.2] — 24 de dezembro de 2026
 
 ### Melhorias
