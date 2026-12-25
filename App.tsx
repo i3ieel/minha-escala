@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo, ActivityIndicator, Alert, Animated, BackHandler, Easing, Modal,
-  AppState, Dimensions, FlatList, Image, ImageBackground, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View,
+  AppState, Dimensions, FlatList, Image, ImageBackground, Pressable, ScrollView, Share, StyleSheet, Switch, Text, TextInput, View,
   useColorScheme, useWindowDimensions,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -17,11 +17,13 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ImagePicker from 'expo-image-picker';
+import * as IntentLauncher from 'expo-intent-launcher';
+import { captureRef } from 'react-native-view-shot';
 import {
   Account, City, DayWeather, MONTHS, Palette, SCALES, STATES, THEMES, ThemeChoice,
   UserData, WEEKDAYS, addDays, autoTheme, citiesOfUf, dayKind, defaultData,
   fetchForecast, fmtBR, fmtDateLong, fmtHours, geocodeCity,
-  holidayName, iso, loadCachedForecast, loadStartup, pad,
+  holidayInfo, holidayName, iso, loadCachedForecast, loadStartup, pad, ufFromCity,
   parseISO, resolveTheme, reverseCity, saveAccounts, saveCachedForecast, saveLastDark, saveSession,
   saveTutorialSeenThisInstall, stripLegacyTutorialSeen,
   scaleById, shiftMinutes, themeById, toMin, weatherLabel,
@@ -65,7 +67,7 @@ const withAlpha = (hex: string, alpha: number) => {
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${Math.min(1, Math.max(0, alpha))})`;
 };
 
-function Panel({ open, pal, children, instant = false }: { open: boolean; pal: Palette; children: React.ReactNode; instant?: boolean }) {
+function Panel({ open, pal, children, instant = false, glass = false }: { open: boolean; pal: Palette; children: React.ReactNode; instant?: boolean; glass?: boolean }) {
   // Mede o conteúdo fora do fluxo (absolute) para a altura real nunca ficar
   // presa em 0 pelo recorte do contêiner — era o bug que impedia abrir.
   const heightAnim = useRef(new Animated.Value(0)).current;
@@ -114,7 +116,7 @@ function Panel({ open, pal, children, instant = false }: { open: boolean; pal: P
           if (h > 0 && Math.abs(h - contentH) > 1) setContentH(h);
         }}
         style={{ position: 'absolute', left: 0, right: 0, top: 0 }}>
-        <View style={[styles.panel, { backgroundColor: pal.surface, borderColor: pal.border }]}>
+        <View style={[styles.panel, { backgroundColor: glass ? withAlpha(pal.surface, 0.55) : pal.surface, borderColor: glass ? 'rgba(255,255,255,0.45)' : pal.border }]}>
           {children}
         </View>
       </View>
@@ -149,13 +151,7 @@ const Topic = ({ title, color, pal, children }: any) => (
 
 const PAUSE_TYPES = ['almoço', 'janta', 'ceia'];
 const effectivePauseType = (t: string) => (PAUSE_TYPES.includes(t) ? t : 'almoço');
-const ufOfCity = (city: City | null): string => {
-  if (!city?.state) return '';
-  const st = city.state.trim();
-  if (/^[A-Za-z]{2}$/.test(st)) return st.toUpperCase();
-  const norm = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  return STATES.find(([, name]) => norm(name) === norm(st))?.[0] ?? '';
-};
+const ufOfCity = (city: City | null): string => ufFromCity(city);
 const timeToDate = (hhmm: string) => {
   const d = new Date(); const [h, m] = hhmm.split(':').map(Number);
   d.setHours(h || 0, m || 0, 0, 0); return d;
@@ -283,7 +279,8 @@ const monthTitleOf = (y: number, m: number) =>
 function CellContent({ date, inMonth, pal, data, wx, isSel, halo }: any) {
   const dateIso = iso(date);
   const kind = dayKind(date, data);
-  const holiday = holidayName(date);
+  const holiday = holidayName(date, ufFromCity(data.city));
+  const hasNote = !!(data.notes && data.notes[dateIso]);
   const isExtra = data.extras.includes(dateIso);
   const isToday = dateIso === iso(new Date());
   let bg = pal.before, fg = pal.beforeText;
@@ -310,6 +307,7 @@ function CellContent({ date, inMonth, pal, data, wx, isSel, halo }: any) {
       {isSel && <View pointerEvents="none" style={styles.selRingInner} />}
       <Text style={{ color: fg, fontWeight: '800', fontSize: 15 }}>{date.getDate()}</Text>
       {isToday && <View style={[styles.todayDot, { backgroundColor: fg }]} />}
+      {hasNote && <View style={[styles.noteDot, { backgroundColor: pal.accent }]} />}
       {isExtra && (
         <View style={styles.extraBadge}><Text style={styles.extraBadgeText}>EXTRA</Text></View>
       )}
@@ -355,6 +353,51 @@ function MonthPage({ y, m, pal, data, wxByDate, selected, halo, onSelectDay }: a
       ))}
     </View>
   );
+}
+
+/* ---------- compartilhar / exportar ---------- */
+function monthShareLines(data: UserData, y: number, m: number): string[] {
+  const sc = scaleById(data.scaleId);
+  const uf = ufFromCity(data.city);
+  const lines = [`Minha Escala — ${monthTitleOf(y, m)}`, `Escala ${sc.label} desde ${fmtBR(data.scaleStart)}`, ''];
+  const dim = new Date(y, m + 1, 0).getDate();
+  for (let d = 1; d <= dim; d++) {
+    const date = new Date(y, m, d);
+    const kind = dayKind(date, data);
+    const hol = holidayInfo(date, uf);
+    const extra = data.extras.includes(iso(date));
+    const note = data.notes?.[iso(date)];
+    lines.push(`${pad(d)}/${pad(m + 1)} ${WEEKDAYS[date.getDay()]} — ${kind === 'work' ? 'Trabalho' : kind === 'off' ? 'Folga' : 'Antes da escala'}` +
+      `${hol ? ` · Feriado: ${hol.name}` : ''}${extra ? ' · Data extra' : ''}${note ? ` · ${note}` : ''}`);
+  }
+  return lines;
+}
+/** PDF simples de uma página (texto), gerado no aparelho, sem biblioteca. */
+function buildPdfBase64(lines: string[]): string {
+  const plain = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+  const content = ['BT /F1 13 Tf 40 800 Td 15 TL',
+    ...lines.slice(0, 48).map((l, i) => `${i === 0 ? '' : 'T* '}(${plain(l)}) Tj`),
+    'ET'].join('\n');
+  const objs = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets: number[] = [];
+  objs.forEach((o, i) => { offsets.push(pdf.length); pdf += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const xref = pdf.length;
+  pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` +
+    offsets.map(o => `${String(o).padStart(10, '0')} 00000 n \n`).join('') +
+    `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+  // latin1 -> base64
+  const bytes = Uint8Array.from(pdf, c => c.charCodeAt(0) & 255);
+  let bin = '';
+  bytes.forEach(b => { bin += String.fromCharCode(b); });
+  return btoa(bin);
 }
 
 /* ---------- app ---------- */
@@ -428,6 +471,8 @@ export default function App() {
   const calendarCardRef = useRef<any>(null);
   const circlesRowRef = useRef<any>(null);
   const gearRef = useRef<any>(null);
+  const shareRef = useRef<any>(null);
+  const [shareOpen, setShareOpen] = useState(false);
   const monthControlsRef = useRef<any>(null);
   const legendDetailRef = useRef<any>(null);
   const circleRefs = useRef<Record<string, any>>({});
@@ -447,7 +492,14 @@ export default function App() {
     : defaultData();
   const theme = resolveTheme(data.themeChoice);
   const dark = account ? (data.dark ?? systemDark) : loginDark;
-  const pal = dark ? theme.dark : theme.light;
+  const basePal = dark ? theme.dark : theme.light;
+  const cc = data.customColors ?? {};
+  const pal: Palette = { ...basePal,
+    work: cc.work ?? basePal.work,
+    off: cc.off ?? basePal.off,
+    holidayWork: cc.holiday ?? basePal.holidayWork,
+    holiday: cc.holiday ?? basePal.holiday,
+    extra: cc.extra ?? basePal.extra };
 
   useEffect(() => {
     AccessibilityInfo.isReduceMotionEnabled().then(setReducedMotion).catch(() => {});
@@ -651,8 +703,10 @@ export default function App() {
     });
     if (stamped.data.dark != null) saveLastDark(stamped.data.dark);
     accountRef.current = stamped;
-    // salva na nuvem (junta edições seguidas numa gravação só)
+    // salva na nuvem (junta edições seguidas numa gravação só);
+    // com o backup automático desligado, fica só neste aparelho.
     if (cloudTimer.current) clearTimeout(cloudTimer.current);
+    if (stamped.data.backupAuto === false) { setCloudStatus('offline'); return stamped; }
     setCloudStatus('saving');
     cloudTimer.current = setTimeout(async () => {
       const cur = accountRef.current;
@@ -681,6 +735,7 @@ export default function App() {
     if (action === 'month') return monthControlsRef.current;
     if (action === 'legend') return legendDetailRef.current;
     if (action === 'gear') return gearRef.current;
+    if (action === 'share') return shareRef.current;
     if (action.startsWith('settings:')) return settingsRefs.current[action.split(':')[1]];
     if (action.startsWith('theme:')) return themeRefs.current[action.split(':')[1]];
     return null;
@@ -703,6 +758,8 @@ export default function App() {
       if (action === 'month') return monthControlsRef.current;
       if (action === 'legend') return legendDetailRef.current;
       if (action === 'gear') return gearRef.current;
+      if (action === 'share') return shareRef.current;
+    if (action === 'share') return shareRef.current;
       if (action.startsWith('settings:')) return settingsRefs.current[action.split(':')[1]];
       if (action.startsWith('theme:')) return themeRefs.current[action.split(':')[1]];
       return null;
@@ -954,7 +1011,7 @@ export default function App() {
     for (let d = 1; d <= daysInMonth; d++) {
       const date = new Date(viewY, viewM, d);
       const kind = dayKind(date, data);
-      if (kind === 'work') { work++; if (holidayName(date)) holidayWorked++; }
+      if (kind === 'work') { work++; if (holidayName(date, ufFromCity(data.city))) holidayWorked++; }
       if (kind === 'off') off++;
       if (data.extras.includes(iso(date))) extras++;
     }
@@ -979,6 +1036,8 @@ export default function App() {
   const bgVeil = Math.min(0.85, Math.max(0.25, data.background?.veil ?? 0.55));
   const themeAnimOnPhoto = data.background?.themeAnimOnPhoto !== false;
   const calendarOpacity = bgPhoto ? Math.min(1, Math.max(0.55, data.background?.calendarOpacity ?? 1)) : 1;
+  const glassOn = data.background?.glass === true;
+  const frameKind = bgPhoto ? (data.background?.frame ?? 'none') : 'none';
   const shell = (children: React.ReactNode) => (
     <View style={{ flex: 1, backgroundColor: pal.bg }}>
       {bgPhoto ? (<>
@@ -1007,6 +1066,15 @@ export default function App() {
             markWhatsNewSeen(); setWhatsNew(null);
             if (steps.length) openTutorial(steps);
           }} />
+      )}
+      {frameKind !== 'none' && (
+        <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0,
+          borderWidth: frameKind === 'simple' ? 6 : 10,
+          borderColor: frameKind === 'gold' ? '#c49002' : frameKind === 'festive' ? pal.accent : 'rgba(255,255,255,0.85)' }} />
+      )}
+      {frameKind === 'festive' && (
+        <View pointerEvents="none" style={{ position: 'absolute', left: 10, right: 10, top: 10, bottom: 10,
+          borderWidth: 3, borderColor: pal.primary }} />
       )}
       <AppUpdateFlow pal={pal} dark={dark} reducedMotion={reducedMotion}
         enabled={!!account && !tutorialActive && !pendingTutorial.current}
@@ -1073,6 +1141,13 @@ export default function App() {
             {syncing ? '  ·  ☁️ Sincronizando…' : ''}
           </Text>
         </View>
+        <View ref={shareRef} collapsable={false} style={{ marginRight: 8 }}>
+          <Pressable onPress={() => setShareOpen(true)} hitSlop={10}
+            accessibilityRole="button" accessibilityLabel="Compartilhar e exportar"
+            style={[styles.gear, { backgroundColor: pal.surface, borderColor: pal.border }]}>
+            <Text style={{ fontSize: 19 }}>📤</Text>
+          </Pressable>
+        </View>
         <View ref={gearRef} collapsable={false}>
           <Pressable onPress={() => navigate('settings')} hitSlop={10}
             accessibilityRole="button" accessibilityLabel="Configurações"
@@ -1095,7 +1170,7 @@ export default function App() {
       </View>
 
       <View ref={panelRef} collapsable={false}>
-      <Panel open={panel !== null} pal={pal} instant={tutorialActive}>
+      <Panel open={panel !== null} pal={pal} instant={tutorialActive} glass={glassOn}>
         <FadeSlide key={panel ?? 'none'} instant={tutorialActive}>
         {panel === 'escala' && <EscalaPanel pal={pal} data={data} update={update} />}
         {panel === 'extras' && <ExtrasPanel pal={pal} data={data} update={update} selected={selected} />}
@@ -1109,7 +1184,7 @@ export default function App() {
       <View ref={calendarCardRef} collapsable={false}>
       <Animated.View
         style={[styles.pageCard, {
-          backgroundColor: withAlpha(pal.surface, calendarOpacity), borderColor: pal.border,
+          backgroundColor: withAlpha(pal.surface, glassOn ? Math.min(calendarOpacity, 0.55) : calendarOpacity), borderColor: glassOn ? 'rgba(255,255,255,0.45)' : pal.border,
           opacity: Animated.multiply(scaleFade, monthFade),
           transform: [{ translateX: monthAnim }, { scale: monthScale }],
         }]}>
@@ -1153,13 +1228,52 @@ export default function App() {
       </View>
 
       <View ref={legendDetailRef} collapsable={false} style={styles.legendDetailRow}>
-        <Legend pal={pal} data={data} forecast={forecast} />
-        <DayDetail pal={pal} data={data} dateIso={selected} wx={wxByDate.get(selected)} />
+        <Legend pal={pal} data={data} forecast={forecast} glass={glassOn} />
+        <DayDetail key={selected} pal={pal} data={data} update={update} dateIso={selected} wx={wxByDate.get(selected)} glass={glassOn} />
       </View>
       <Text style={{ color: pal.muted, textAlign: 'center', marginTop: 16, fontSize: 12 }}>
         {account.savedAt ? `Dados salvos às ${pad(new Date(account.savedAt).getHours())}:${pad(new Date(account.savedAt).getMinutes())}` : ''}
       </Text>
     </ScrollView>
+    <Modal visible={shareOpen} transparent animationType="fade" onRequestClose={() => setShareOpen(false)}>
+      <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'flex-end' }}
+        onPress={() => setShareOpen(false)}>
+        <Pressable onPress={() => {}} style={{ backgroundColor: pal.surface, borderTopLeftRadius: 24,
+          borderTopRightRadius: 24, padding: 20, paddingBottom: 34 }}>
+          <FadeSlide>
+          <Text style={[styles.panelTitle, { color: pal.text }]}>📤 Compartilhar e exportar</Text>
+          <Text style={{ color: pal.muted, marginBottom: 14 }}>
+            {monthTitleOf(viewY, viewM)} · escala {sc.label}
+          </Text>
+          <View style={{ gap: 8 }}>
+            <Btn label="🖼️ Compartilhar imagem do mês" pal={pal} onPress={async () => {
+              try {
+                const uri = await captureRef(calendarCardRef, { format: 'png', quality: 1 });
+                setShareOpen(false);
+                if (await Sharing.isAvailableAsync())
+                  await Sharing.shareAsync(uri, { mimeType: 'image/png', dialogTitle: 'Minha Escala' });
+              } catch { Alert.alert('Não consegui gerar a imagem', 'Tente de novo.'); }
+            }} />
+            <Btn ghost label="📄 Exportar PDF do mês" pal={pal} onPress={async () => {
+              try {
+                const uri = `${FileSystem.documentDirectory}minha-escala-${viewY}-${pad(viewM + 1)}.pdf`;
+                await FileSystem.writeAsStringAsync(uri, buildPdfBase64(monthShareLines(data, viewY, viewM)),
+                  { encoding: FileSystem.EncodingType.Base64 });
+                setShareOpen(false);
+                if (await Sharing.isAvailableAsync())
+                  await Sharing.shareAsync(uri, { mimeType: 'application/pdf', dialogTitle: 'Minha Escala' });
+              } catch { Alert.alert('Não consegui gerar o PDF', 'Tente de novo.'); }
+            }} />
+            <Btn ghost label="💬 Compartilhar em texto" pal={pal} onPress={async () => {
+              setShareOpen(false);
+              try { await Share.share({ message: monthShareLines(data, viewY, viewM).join('\n') }); } catch {}
+            }} />
+            <Btn ghost label="Fechar" pal={pal} onPress={() => setShareOpen(false)} />
+          </View>
+          </FadeSlide>
+        </Pressable>
+      </Pressable>
+    </Modal>
     </>,
   );
 }
@@ -1233,7 +1347,7 @@ function ResumoPanel({ pal, data, viewY, viewM, stats }: any) {
       for (let d = 1; d <= dim; d++) {
         const date = new Date(viewY, m, d);
         const kind = dayKind(date, data);
-        if (kind === 'work') { work++; if (holidayName(date)) holidayWorked++; }
+        if (kind === 'work') { work++; if (holidayName(date, ufFromCity(data.city))) holidayWorked++; }
         if (kind === 'off') off++;
       }
     }
@@ -1473,7 +1587,7 @@ const ClimaPanel = React.memo(function ClimaPanel({ pal, data, update, forecast,
     </View>
   );
 });
-function Legend({ pal, data, forecast }: any) {
+function Legend({ pal, data, forecast, glass }: any) {
   const Item = ({ color, label, dashed, border }: any) => (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 7 }}>
       <View style={{
@@ -1485,7 +1599,7 @@ function Legend({ pal, data, forecast }: any) {
   );
   const last = forecast[forecast.length - 1];
   return (
-    <View style={[styles.panel, styles.legendCard, { backgroundColor: pal.surface, borderColor: pal.border }]}>
+    <View style={[styles.panel, styles.legendCard, { backgroundColor: glass ? withAlpha(pal.surface, 0.55) : pal.surface, borderColor: glass ? 'rgba(255,255,255,0.45)' : pal.border }]}>
       <Text style={[styles.panelTitle, { color: pal.text, fontSize: 15, marginBottom: 10 }]}>Legenda</Text>
       <Item color={pal.work} label="Trabalho" />
       <Item color={pal.off} label="Folga" />
@@ -1504,14 +1618,30 @@ function Legend({ pal, data, forecast }: any) {
   );
 }
 
-function DayDetail({ pal, data, dateIso, wx }: any) {
+function DayDetail({ pal, data, update, dateIso, wx, glass }: any) {
   const date = parseISO(dateIso);
   const kind = dayKind(date, data);
-  const holiday = holidayName(date);
+  const uf = ufFromCity(data.city);
+  const holiday = holidayInfo(date, uf);
   const isExtra = data.extras.includes(dateIso);
   const sc = scaleById(data.scaleId);
+  const note: string = data.notes?.[dateIso] ?? '';
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(note);
+  const saveNote = () => {
+    const notes = { ...(data.notes ?? {}) };
+    if (draft.trim()) notes[dateIso] = draft.trim(); else delete notes[dateIso];
+    update({ notes });
+    setEditing(false);
+  };
+  const deleteNote = () => {
+    const notes = { ...(data.notes ?? {}) };
+    delete notes[dateIso];
+    update({ notes });
+    setDraft(''); setEditing(false);
+  };
   return (
-    <View style={[styles.panel, styles.detailCard, { backgroundColor: pal.surface, borderColor: pal.border }]}>
+    <View style={[styles.panel, styles.detailCard, { backgroundColor: glass ? withAlpha(pal.surface, 0.55) : pal.surface, borderColor: glass ? 'rgba(255,255,255,0.45)' : pal.border }]}>
       <Text style={[styles.panelTitle, { color: pal.text, textTransform: 'capitalize', fontSize: 15, lineHeight: 20 }]}>{fmtDateLong(date)}</Text>
       <Topic title="Escala" color={pal.primary} pal={pal}>
         <Text style={{ color: pal.text }}>
@@ -1522,7 +1652,9 @@ function DayDetail({ pal, data, dateIso, wx }: any) {
       </Topic>
       {holiday && (
         <Topic title="Feriado" color={pal.holiday} pal={pal}>
-          <Text style={{ color: pal.text }}>{holiday} (feriado nacional)</Text>
+          <Text style={{ color: pal.text }}>
+            {holiday.name} ({holiday.scope === 'estadual' ? `feriado estadual${uf ? ` · ${uf}` : ''}` : 'feriado nacional'})
+          </Text>
         </Topic>
       )}
       {isExtra && (
@@ -1530,6 +1662,32 @@ function DayDetail({ pal, data, dateIso, wx }: any) {
           <Text style={{ color: pal.text }}>Você marcou este dia como data extra.</Text>
         </Topic>
       )}
+      <Topic title="Anotação" color={pal.accent} pal={pal}>
+        {editing ? (<>
+          <TextInput value={draft} onChangeText={setDraft} multiline autoFocus
+            placeholder="Escreva sua anotação deste dia…" placeholderTextColor={pal.muted}
+            style={[styles.input, { backgroundColor: pal.surface, color: pal.text, borderColor: pal.border, minHeight: 64, textAlignVertical: 'top' }]} />
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
+            <View style={{ flex: 1 }}><Btn label="Salvar" pal={pal} onPress={saveNote} /></View>
+            <View style={{ flex: 1 }}><Btn ghost label="Cancelar" pal={pal}
+              onPress={() => { setDraft(note); setEditing(false); }} /></View>
+          </View>
+        </>) : note ? (<>
+          <Text style={{ color: pal.text }}>{note}</Text>
+          <View style={{ flexDirection: 'row', gap: 14, marginTop: 8 }}>
+            <Pressable onPress={() => { setDraft(note); setEditing(true); }} hitSlop={8}>
+              <Text style={{ color: pal.primary, fontWeight: '800' }}>Editar</Text>
+            </Pressable>
+            <Pressable onPress={deleteNote} hitSlop={8}>
+              <Text style={{ color: '#c62828', fontWeight: '800' }}>Apagar</Text>
+            </Pressable>
+          </View>
+        </>) : (
+          <Pressable onPress={() => { setDraft(''); setEditing(true); }} hitSlop={8}>
+            <Text style={{ color: pal.primary, fontWeight: '800' }}>＋ Adicionar anotação</Text>
+          </Pressable>
+        )}
+      </Topic>
       <Topic title={data.city ? `Clima em ${data.city.name}` : 'Clima'} color="#0277bd" pal={pal}>
         <Text style={{ color: pal.text }}>
           {!data.city
@@ -1679,7 +1837,7 @@ const OpacityPreviewCells = React.memo(function OpacityPreviewCells({ pal, data,
       <View key={r} style={{ flexDirection: 'row', gap: 4, marginTop: 4 }}>
         {cells.slice(r * 7, r * 7 + 7).map((date, c) => {
           const kind = dayKind(date, data);
-          const hol = !!holidayName(date);
+          const hol = !!holidayName(date, ufFromCity(data.city));
           const inMonth = date.getMonth() === pm - 1;
           const bg = hol && kind === 'work' ? pal.holidayWork
             : kind === 'work' ? pal.work : kind === 'off' ? pal.off : pal.before;
@@ -1838,6 +1996,15 @@ function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, u
           sub={`${themeLabel}${dark ? ' · modo escuro' : ''}${data.background?.mode === 'photo' ? ' · minha foto' : ''}`} to="theme" refKey="theme" />
         <SettingsMenuItem pal={pal} navigate={navigate} settingsRefs={settingsRefs} tutorialActive={tutorialActive} icon="🔔" title="Lembretes"
           sub={data.notif.enabled ? `Ligado · véspera às ${data.notif.time}` : 'Desligado'} to="notif" refKey="notif" />
+        <SettingsMenuItem pal={pal} navigate={navigate} settingsRefs={settingsRefs} tutorialActive={tutorialActive} icon="📌" title="Aplicativo padrão"
+          sub="Tornar o Minha Escala padrão no celular" refKey="default"
+          onPress={async () => {
+            try { await IntentLauncher.startActivityAsync('android.settings.MANAGE_DEFAULT_APPS_SETTINGS'); }
+            catch {
+              try { await IntentLauncher.startActivityAsync('android.settings.SETTINGS'); }
+              catch { Alert.alert('Não consegui abrir', 'Abra Configurações do Android, Aplicativos, Aplicativos padrão.'); }
+            }
+          }} />
         <View style={{ flexDirection: 'row', gap: 10, alignItems: 'stretch' }}>
           <View ref={r => { if (settingsRefs) settingsRefs.current.update = r; }} collapsable={false} style={{ flex: 1 }}>
             <FadeSlide instant={tutorialActive} style={{ flex: 1 }}><UpdateSettingsItem compact pal={pal} dark={dark} /></FadeSlide>
@@ -1898,7 +2065,10 @@ function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, u
           </View>
           {data.background?.mode === 'photo' && data.background.photoUri ? (<>
             <Image source={{ uri: data.background.photoUri }} resizeMode="cover"
-              style={{ height: 140, borderRadius: 14, marginTop: 12 }} />
+              style={{ height: 140, borderRadius: 14, marginTop: 12,
+                borderWidth: (data.background.frame ?? 'none') === 'none' ? 0 : 6,
+                borderColor: data.background.frame === 'gold' ? '#c49002'
+                  : data.background.frame === 'festive' ? pal.accent : 'rgba(255,255,255,0.9)' }} />
             <Text style={{ color: pal.muted, marginTop: 12 }}>Véu sobre a foto (leitura): {Math.round((data.background.veil ?? 0.55) * 100)}%</Text>
             <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
               {[0.35, 0.55, 0.75].map(v => (
@@ -1917,6 +2087,16 @@ function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, u
                 await FileSystem.copyAsync({ from: picked.assets[0].uri, to: dest });
                 update({ background: { ...data.background, mode: 'photo', photoUri: dest } });
               }} /></View>
+            <View ref={r => { if (themeRefs) themeRefs.current.frame = r; }} collapsable={false}>
+              <Text style={{ color: pal.muted, marginTop: 14 }}>🖼️ Moldura da foto</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+                {([['none','Sem'],['gold','Dourada'],['festive','Festiva'],['simple','Simples']] as const).map(([v, label]) => (
+                  <AnimatedChip key={v} label={label} pal={pal}
+                    active={(data.background.frame ?? 'none') === v}
+                    onPress={() => update({ background: { ...data.background, frame: v } })} />
+                ))}
+              </View>
+            </View>
           </>) : (
             <Text style={{ color: pal.muted, marginTop: 10 }}>
               O tema continua valendo nas cores; a foto, se escolhida, fica salva neste aparelho.
@@ -1939,13 +2119,61 @@ function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, u
               trackColor={{ true: pal.primary }} />
           </View>
         </View>
+        <View ref={r => { if (themeRefs) themeRefs.current.glass = r; }} collapsable={false}
+          style={[styles.panel, { backgroundColor: pal.surface, borderColor: pal.border, marginTop: 12 }]}>
+          <View style={styles.statRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: pal.text, fontWeight: '700', fontSize: 16 }}>🪟 Efeito de vidro</Text>
+              <Text style={{ color: pal.muted }}>
+                {data.background?.glass
+                  ? 'Ligado · calendário e cards transparentes sobre o fundo'
+                  : 'Desligado · cards sólidos, como antes'}
+              </Text>
+            </View>
+            <Switch value={data.background?.glass === true}
+              onValueChange={v => update({ background: { ...data.background, glass: v } })}
+              trackColor={{ true: pal.primary }} />
+          </View>
+        </View>
+        <View ref={r => { if (themeRefs) themeRefs.current.colors = r; }} collapsable={false}
+          style={[styles.panel, { backgroundColor: pal.surface, borderColor: pal.border, marginTop: 12 }]}>
+          <Text style={{ color: pal.text, fontWeight: '700', fontSize: 16 }}>🎨 Cores próprias</Text>
+          <Text style={{ color: pal.muted, marginTop: 2, marginBottom: 6 }}>
+            Escolha as cores do calendário; o tema continua valendo no resto.
+          </Text>
+          {([['work','Trabalho',pal.work],['off','Folga',pal.off],['holiday','Feriado',pal.holiday],['extra','Data extra',pal.extra]] as const).map(([key, label, current]) => (
+            <View key={key} style={{ marginTop: 10 }}>
+              <Text style={[styles.label, { color: pal.muted }]}>{label}</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                {['#2e9e57','#1e7d46','#1565c0','#0277bd','#7b1fa2','#c2185b','#c62828','#e65100','#f2b705','#00838f','#5d4037','#455a64'].map(c => (
+                  <Pressable key={c} accessibilityRole="button" accessibilityLabel={`${label} ${c}`}
+                    onPress={() => update({ customColors: { ...(data.customColors ?? {}), [key]: c } })}
+                    style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: c,
+                      borderWidth: current === c ? 3 : 1,
+                      borderColor: current === c ? pal.accent : pal.border,
+                      alignItems: 'center', justifyContent: 'center' }}>
+                    {current === c && <Text style={{ color: '#fff', fontWeight: '900' }}>✓</Text>}
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+          ))}
+          {!!data.customColors && (
+            <View style={{ marginTop: 14 }}>
+              <Btn ghost label="Voltar às cores do tema" pal={pal}
+                onPress={() => update({ customColors: null })} />
+            </View>
+          )}
+        </View>
         {data.background?.mode === 'photo' && (
         <View ref={r => { if (themeRefs) themeRefs.current.opacity = r; }} collapsable={false}
           style={[styles.panel, { backgroundColor: pal.surface, borderColor: pal.border, marginTop: 12 }]}>
           <OpacityControl pal={pal} dark={dark} data={data} update={update} />
         </View>
         )}
-        <Text style={[styles.label, { color: pal.muted, marginTop: 16 }]}>Tema do calendário</Text>
+        <View ref={r => { if (themeRefs) themeRefs.current.themes = r; }} collapsable={false}>
+          <Text style={[styles.label, { color: pal.muted, marginTop: 16 }]}>Tema do calendário</Text>
+        </View>
         <FadeSlide instant={tutorialActive}><Pressable onPress={() => update({ themeChoice: 'auto' as ThemeChoice })}
           style={({ pressed }: any) => [styles.menuItem, { opacity: pressed ? 0.88 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] }, { backgroundColor: pal.surface, borderColor: data.themeChoice === 'auto' ? pal.primary : pal.border, borderWidth: data.themeChoice === 'auto' ? 2 : 1 }]}>
           <Text style={{ fontSize: 22 }}>✨</Text>
@@ -2066,12 +2294,33 @@ function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, u
       </View>
       <View style={[styles.panel, { backgroundColor: pal.surface, borderColor: pal.border, marginTop: 14 }]}>
         <Text style={[styles.panelTitle, { color: pal.text }]}>Backup</Text>
-        <Text style={{ color: pal.muted, marginBottom: 12 }}>
-          Exporte um arquivo com tema, escala, datas extras, horários e cidade do clima
-          para restaurar em outro aparelho.
+        <View style={styles.statRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: pal.text, fontWeight: '700', fontSize: 16 }}>☁️ Backup automático</Text>
+            <Text style={{ color: pal.muted }}>
+              {data.backupAuto !== false
+                ? `Ligado · suas alterações salvam sozinhas na conta${account.savedAt ? ` · último às ${pad(new Date(account.savedAt).getHours())}:${pad(new Date(account.savedAt).getMinutes())}` : ''}`
+                : 'Desligado · alterações ficam só neste aparelho'}
+            </Text>
+          </View>
+          <Switch value={data.backupAuto !== false}
+            onValueChange={v => update({ backupAuto: v })}
+            trackColor={{ true: pal.primary }} />
+        </View>
+        <Text style={{ color: pal.muted, marginVertical: 12 }}>
+          Exporte um arquivo com tema, escala, datas extras, anotações, horários e cidade do clima
+          para restaurar em outro aparelho, ou restaure direto da nuvem.
         </Text>
         <View style={{ gap: 8 }}>
-          <Btn label="Exportar backup" pal={pal} onPress={exportBackup} />
+          <Btn label="Restaurar da nuvem" pal={pal} onPress={async () => {
+            try {
+              const cloud = await loadCloudData(account.id);
+              if (!cloud) { Alert.alert('Sem backup na nuvem', 'Ainda não há dados salvos na sua conta.'); return; }
+              await onImport(cloud.data);
+              Alert.alert('Backup restaurado', 'Seus dados da nuvem foram restaurados nesta conta.');
+            } catch { Alert.alert('Não consegui restaurar', 'Confira a internet e tente de novo.'); }
+          }} />
+          <Btn ghost label="Exportar backup" pal={pal} onPress={exportBackup} />
           <Btn ghost label="Importar backup" pal={pal} onPress={importBackup} />
         </View>
       </View>
@@ -2168,6 +2417,8 @@ const styles = StyleSheet.create({
     borderWidth: 2, borderColor: '#f2b705',
   },
   todayDot: { width: 5, height: 5, borderRadius: 3, marginTop: 1 },
+  noteDot: { position: 'absolute', top: 4, right: 4, width: 7, height: 7, borderRadius: 4,
+    borderWidth: 1, borderColor: 'rgba(0,0,0,0.35)' },
   extraBadge: { backgroundColor: 'rgba(0,0,0,0.35)', borderRadius: 4, paddingHorizontal: 3 },
   extraBadgeText: { color: '#fff', fontSize: 7, fontWeight: '800' },
   menuItem: {

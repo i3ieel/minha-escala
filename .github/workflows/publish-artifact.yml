@@ -1,0 +1,49 @@
+name: Publish release from build artifact (manual)
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Build run id with Minha-Escala-apk artifact
+        required: true
+      tag:
+        description: Release tag
+        required: true
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Minha-Escala-apk
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Create release with changelog notes and APK assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          python3 - <<'PY'
+          import os, re
+          tag = os.environ['TAG']
+          version = tag.lstrip('v')
+          text = open('CHANGELOG.md', encoding='utf-8').read()
+          m = re.search(rf'^## \[{re.escape(version)}\].*?(?=^## \[|\Z)', text, re.M | re.S)
+          section = m.group(0) if m else f'## Adições\n- Versão {version} do Minha Escala.\n'
+          lines = section.splitlines()[1:]
+          notes = '\n'.join(lines).replace('### ', '## ').strip() + '\n'
+          open('release-notes.md', 'w', encoding='utf-8').write(notes)
+          print(notes)
+          PY
+          cp Minha-Escala.apk "Minha-Escala-${TAG}.apk"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" Minha-Escala.apk "Minha-Escala-${TAG}.apk" --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" --notes-file release-notes.md --draft=false --latest --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" Minha-Escala.apk "Minha-Escala-${TAG}.apk" \
+              --title "Minha Escala ${TAG}" --notes-file release-notes.md --latest \
+              --repo "$GITHUB_REPOSITORY"
+          fi

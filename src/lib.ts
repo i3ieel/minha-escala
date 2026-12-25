@@ -3,7 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Crypto from 'expo-crypto';
 import citiesData from './cities.json';
 
-export type ThemeId = 'padrao' | 'natal' | 'ano-novo' | 'carnaval' | 'pascoa' | 'festa-junina' | 'halloween';
+export type ThemeId = 'padrao' | 'natal' | 'ano-novo' | 'carnaval' | 'pascoa' | 'festa-junina' | 'halloween' | 'praia' | 'floresta' | 'espaco' | 'retro' | 'pastel' | 'neon';
 export type ThemeChoice = 'auto' | ThemeId;
 
 export interface City { name: string; state: string; country: string; lat: number; lon: number }
@@ -17,7 +17,10 @@ export interface UserData {
   city: City | null;
   openMonth: string; // yyyy-mm
   notif: { enabled: boolean; time: string };
-  background: { mode: 'theme' | 'photo'; photoUri: string | null; veil: number; themeAnimOnPhoto?: boolean; calendarOpacity?: number };
+  background: { mode: 'theme' | 'photo'; photoUri: string | null; veil: number; themeAnimOnPhoto?: boolean; calendarOpacity?: number; glass?: boolean; frame?: 'none' | 'gold' | 'festive' | 'simple' };
+  notes?: Record<string, string>; // anotações por dia ISO
+  customColors?: { work?: string; off?: string; holiday?: string; extra?: string } | null;
+  backupAuto?: boolean;
 }
 export interface Account {
   id: string; name: string; email: string; salt: string; passHash: string;
@@ -35,7 +38,8 @@ export const defaultData = (): UserData => ({
   city: null,
   openMonth: '2027-01',
   notif: { enabled: false, time: '20:00' },
-  background: { mode: 'theme', photoUri: null, veil: 0.55, themeAnimOnPhoto: true, calendarOpacity: 1 },
+  background: { mode: 'theme', photoUri: null, veil: 0.55, themeAnimOnPhoto: true, calendarOpacity: 1, glass: false, frame: 'none' },
+  notes: {}, customColors: null, backupAuto: true,
 });
 
 // ---------- datas ----------
@@ -108,7 +112,59 @@ export function holidaysOfYear(year: number): Map<string, string> {
   holidayCache.set(year, map);
   return map;
 }
-export const holidayName = (date: Date) => holidaysOfYear(date.getFullYear()).get(iso(date)) ?? null;
+export const holidayName = (date: Date, uf?: string) => holidayInfo(date, uf)?.name ?? null;
+
+// ---------- feriados estaduais (pela cidade/estado do clima) ----------
+export const STATE_HOLIDAYS: Record<string, [string, string][]> = {
+  AC: [['01-23','Dia do Evangélico'],['06-15','Aniversário do Acre'],['09-05','Dia da Amazônia'],['11-17','Assinatura do Tratado de Petrópolis']],
+  AL: [['06-24','São João'],['06-29','São Pedro'],['09-16','Emancipação Política de Alagoas']],
+  AP: [['03-19','São José'],['05-15','Cabralzinho'],['09-13','Criação do Território Federal do Amapá']],
+  AM: [['09-05','Elevação do Amazonas à categoria de província'],['12-08','Nossa Senhora da Conceição']],
+  BA: [['07-02','Independência da Bahia']],
+  CE: [['03-19','São José'],['03-25','Data Magna do Ceará'],['08-15','Nossa Senhora da Assunção']],
+  DF: [['11-30','Dia do Evangélico']],
+  ES: [['05-23','Colonização do Solo Espírito-Santense']],
+  GO: [['07-26','Fundação da Cidade de Goiás']],
+  MA: [['07-28','Adesão do Maranhão à Independência'],['12-08','Nossa Senhora da Conceição']],
+  MT: [['11-20','Consciência Negra']],
+  MS: [['10-11','Criação de Mato Grosso do Sul']],
+  MG: [],
+  PA: [['08-15','Adesão do Grão-Pará à Independência']],
+  PB: [['08-05','Fundação da Paraíba']],
+  PR: [['12-19','Emancipação Política do Paraná']],
+  PE: [['03-06','Data Magna de Pernambuco'],['06-24','São João']],
+  PI: [['10-19','Dia do Piauí']],
+  RJ: [['04-23','São Jorge']],
+  RN: [['10-03','Mártires de Cunhaú e Uruaçu']],
+  RS: [['09-20','Revolução Farroupilha']],
+  RO: [['01-04','Criação de Rondônia'],['06-18','Dia do Evangélico']],
+  RR: [['10-05','Criação de Roraima']],
+  SC: [['08-11','Data Magna de Santa Catarina'],['11-25','Dia de Santa Catarina']],
+  SP: [['07-09','Revolução Constitucionalista']],
+  SE: [['07-08','Emancipação Política de Sergipe']],
+  TO: [['09-08','Nossa Senhora da Natividade'],['10-05','Criação do Tocantins']],
+};
+export function holidayInfo(date: Date, uf?: string): { name: string; scope: 'nacional' | 'estadual' } | null {
+  const nat = holidaysOfYear(date.getFullYear()).get(iso(date));
+  if (nat) return { name: nat, scope: 'nacional' };
+  if (uf) {
+    const md = iso(date).slice(5);
+    const hit = (STATE_HOLIDAYS[uf.toUpperCase()] ?? []).find(([d]) => d === md);
+    if (hit) return { name: hit[1], scope: 'estadual' };
+    // Festa da Penha (ES): segunda-feira depois da oitava da Páscoa.
+    if (uf.toUpperCase() === 'ES' && iso(date) === iso(addDays(easter(date.getFullYear()), 8)))
+      return { name: 'Nossa Senhora da Penha', scope: 'estadual' };
+  }
+  return null;
+}
+/** UF a partir da cidade do clima (nome completo ou sigla). */
+export const ufFromCity = (city: City | null | undefined): string => {
+  if (!city?.state) return '';
+  const st = city.state.trim();
+  if (/^[A-Za-z]{2}$/.test(st)) return st.toUpperCase();
+  const norm = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  return STATES.find(([, name]) => norm(name) === norm(st))?.[0] ?? '';
+};
 
 // ---------- temas ----------
 export interface Palette {
@@ -153,6 +209,24 @@ export const THEMES: ThemeDef[] = [
   { id: 'halloween', label: 'Halloween', greeting: 'Feliz Halloween!', attraction: '🧹🐈‍⬛',
     light: base({ bg: '#f6f0fa', primary: '#6a1b9a', work: '#ef6c00', off: '#f2cf9e', offText: '#4e2600', extra: '#00838f', accent: '#fb8c00', border: '#e2d5ef' }),
     dark: darkBase({ bg: '#120a1c', surface: '#1e1230', primary: '#ba68c8', work: '#ef6c00', off: '#6b3d14', offText: '#ffccbc', extra: '#26c6da' }) },
+  { id: 'praia', label: 'Praia', greeting: 'Bom dia de praia!', attraction: '🏖️',
+    light: base({ bg: '#e8f7f7', primary: '#00838f', work: '#00acc1', off: '#ffe0a3', offText: '#6d4c00', extra: '#ef6c00', accent: '#ffb300', border: '#c4e6e6' }),
+    dark: darkBase({ bg: '#06222b', surface: '#0b323d', primary: '#26c6da', work: '#0097a7', off: '#6b5518', offText: '#ffe9b0', extra: '#ff9800' }) },
+  { id: 'floresta', label: 'Floresta', greeting: 'Respira fundo 🌿', attraction: '🌲',
+    light: base({ bg: '#edf5e9', primary: '#33691e', work: '#558b2f', off: '#c5e1a5', offText: '#33691e', extra: '#6d4c41', accent: '#9ccc65', border: '#d3e4c4' }),
+    dark: darkBase({ bg: '#0a1a0e', surface: '#122a17', primary: '#7cb342', work: '#558b2f', off: '#2e4a22', offText: '#c5e1a5', extra: '#a1887f' }) },
+  { id: 'espaco', label: 'Espaço', greeting: 'Boa viagem 🚀', attraction: '🪐',
+    light: base({ bg: '#eef0fa', primary: '#4527a0', work: '#5e35b1', off: '#b39ddb', offText: '#311b92', extra: '#00838f', accent: '#ffd54f', border: '#d5d8f0' }),
+    dark: darkBase({ bg: '#05060f', surface: '#10122b', primary: '#9575cd', work: '#5e35b1', off: '#2c2358', offText: '#d1c4e9', extra: '#26c6da' }) },
+  { id: 'retro', label: 'Retrô', greeting: 'Bons tempos 📻', attraction: '📼',
+    light: base({ bg: '#fbf0dd', primary: '#bf360c', work: '#e65100', off: '#ffcc80', offText: '#5d2c00', extra: '#00695c', accent: '#f9a825', border: '#efdcbb' }),
+    dark: darkBase({ bg: '#1d1108', surface: '#2e1c0e', primary: '#ff8a65', work: '#e65100', off: '#6b3d14', offText: '#ffccbc', extra: '#26a69a' }) },
+  { id: 'pastel', label: 'Pastel', greeting: 'Dia leve 🌸', attraction: '🧁',
+    light: base({ bg: '#fdf4f7', primary: '#c2185b', work: '#7cb8a4', off: '#f8c8dc', offText: '#7a1f45', extra: '#7e9cc4', accent: '#f2b705', border: '#f2dce6' }),
+    dark: darkBase({ bg: '#1e1420', surface: '#2c1e30', primary: '#f48fb1', work: '#4f8a76', off: '#5c2e44', offText: '#f8c8dc', extra: '#90caf9' }) },
+  { id: 'neon', label: 'Neon', greeting: 'Brilha ✨', attraction: '💜',
+    light: base({ bg: '#f2f2fb', primary: '#6200ea', work: '#00bfa5', off: '#b9f6ca', offText: '#004d40', extra: '#ff4081', accent: '#00e5ff', border: '#d8d8f2' }),
+    dark: darkBase({ bg: '#070714', surface: '#11112b', primary: '#b388ff', work: '#00bfa5', off: '#123a33', offText: '#a7ffeb', extra: '#ff4081', accent: '#00e5ff' }) },
 ];
 export const themeById = (id: ThemeId) => THEMES.find(t => t.id === id) ?? THEMES[0];
 

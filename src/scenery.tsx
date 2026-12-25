@@ -140,6 +140,36 @@ const SCENES: Record<string, { light: SceneColors; dark: SceneColors; particles:
     dark: { sky1: '#070312', sky2: '#1c0f33', far: '#241243', mid: '#180b30', near: '#100722', ground: '#0a0416' },
     particles: 'mist',
   },
+  praia: {
+    light: { sky1: '#aee6f5', sky2: '#fff3d6', far: '#7fd1d9', mid: '#3fb3c4', near: '#f2d492', ground: '#e8c476' },
+    dark: { sky1: '#062a3a', sky2: '#0b3d4a', far: '#0e4a5a', mid: '#0a3844', near: '#5a4a26', ground: '#453a1e' },
+    particles: 'spark',
+  },
+  floresta: {
+    light: { sky1: '#cfe8c0', sky2: '#eef7e0', far: '#8fbf7a', mid: '#5f9c4a', near: '#3d7031', ground: '#2c5524' },
+    dark: { sky1: '#071a10', sky2: '#0e2a18', far: '#14381f', mid: '#102c19', near: '#0b2012', ground: '#07160c' },
+    particles: 'leaf',
+  },
+  espaco: {
+    light: { sky1: '#b9c2ec', sky2: '#e6e9fb', far: '#7d8ac4', mid: '#55639f', near: '#39457c', ground: '#28315e' },
+    dark: { sky1: '#03040d', sky2: '#0d1030', far: '#181d4a', mid: '#11153a', near: '#0a0d2b', ground: '#06081f' },
+    particles: 'spark',
+  },
+  retro: {
+    light: { sky1: '#f7cf9e', sky2: '#fdeeda', far: '#e0a266', mid: '#c47a3d', near: '#96551f', ground: '#73400f' },
+    dark: { sky1: '#1d0f14', sky2: '#3a1c10', far: '#4a2a16', mid: '#38200f', near: '#281708', ground: '#1c1005' },
+    particles: 'confetti',
+  },
+  pastel: {
+    light: { sky1: '#fbd9e8', sky2: '#fdf0f5', far: '#f2b8d0', mid: '#e58fb4', near: '#c96a92', ground: '#a94f76' },
+    dark: { sky1: '#241426', sky2: '#38203a', far: '#4a2a4e', mid: '#38203c', near: '#28162c', ground: '#1c0f20' },
+    particles: 'petal',
+  },
+  neon: {
+    light: { sky1: '#c9c9f5', sky2: '#e8f7f4', far: '#8f8fe0', mid: '#6262c4', near: '#40409c', ground: '#2c2c78' },
+    dark: { sky1: '#05051a', sky2: '#101038', far: '#1c1c5e', mid: '#141448', near: '#0c0c34', ground: '#070724' },
+    particles: 'spark',
+  },
 };
 
 const Pine = ({ x, y, s, c }: any) => (

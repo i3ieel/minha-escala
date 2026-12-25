@@ -10,6 +10,32 @@ O APK de cada versão publicada fica na
 
 ---
 
+## [1.4.0] — 24 de dezembro de 2026
+
+### Adições
+- Backup automático: suas alterações salvam sozinhas na conta, com último backup e restaurar da nuvem em Perfil e conta.
+- Aplicativo padrão: opção nas Configurações para tornar o Minha Escala padrão no celular.
+- Temas novos: Praia, Floresta, Espaço, Retrô, Pastel e Neon, em Tema e personalização.
+- Cores próprias: escolha as cores de trabalho, folga, feriado e data extra.
+- Efeito de vidro: calendário e cards transparentes sobre o fundo, com opção de ativar e desativar.
+- Foto com moldura: molduras Dourada, Festiva ou Simples sobre sua foto de fundo.
+- Feriados estaduais: usando a cidade e o estado do clima, o feriado do seu estado aparece no calendário e no detalhe do dia.
+- Compartilhar e exportar: ícone ao lado da engrenagem para compartilhar imagem ou texto do mês e exportar PDF.
+- Anotações no dia: pontinho discreto no dia anotado e anotação no detalhe, sem poluir a tela principal.
+
+### Tutorial das novidades
+- backup: Em Perfil e conta, o backup automático salva suas alterações sozinho na conta. Aqui você liga, desliga e restaura da nuvem.
+- padrao: Nas Configurações, Aplicativo padrão abre os ajustes do Android para tornar o Minha Escala padrão no celular.
+- temas: Em Tema e personalização chegaram temas novos: Praia, Floresta, Espaço, Retrô, Pastel e Neon.
+- cores: Aqui você escolhe suas cores próprias de trabalho, folga, feriado e data extra, vendo o calendário mudar na hora.
+- vidro: O efeito de vidro deixa o calendário e os cards transparentes sobre o fundo. Ligue ou desligue quando quiser.
+- moldura: Com uma foto de fundo, escolha a moldura: Dourada, Festiva, Simples ou sem moldura.
+- feriados: Os feriados estaduais usam a cidade e o estado do clima: o feriado do seu estado aparece no calendário e no detalhe do dia.
+- compartilhar: Este ícone novo, ao lado da engrenagem, compartilha imagem ou texto do mês e exporta o PDF da sua escala.
+- anotacoes: Toque num dia e, no detalhe, adicione uma anotação. No calendário fica só um pontinho discreto no dia anotado.
+
+---
+
 ## [1.3.0] — 24 de dezembro de 2026
 
 ### Adições
