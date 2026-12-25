@@ -47,3 +47,13 @@ jobs:
               --title "Minha Escala ${TAG}" --notes-file release-notes.md --latest \
               --repo "$GITHUB_REPOSITORY"
           fi
+      - name: Notify instant update push (Cloudflare + Firebase)
+        env:
+          PUSH_NOTIFY_SECRET: ${{ secrets.PUSH_NOTIFY_SECRET }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          VERSION="${TAG#v}"
+          curl -sS -X POST "https://minha-escala-push.bieelsilva2020.workers.dev/notify" \
+            -H "content-type: application/json" \
+            -H "x-notify-secret: $PUSH_NOTIFY_SECRET" \
+            -d "{\"version\":\"$VERSION\"}" || true

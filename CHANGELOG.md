@@ -10,6 +10,21 @@ O APK de cada versão publicada fica na
 
 ---
 
+## [1.5.0] — 24 de dezembro de 2026
+
+### Adições
+- Aviso instantâneo de atualização: quando uma versão nova é publicada no GitHub, a notificação chega na barra do celular na hora, mesmo com o aplicativo fechado há dias (servidor no Cloudflare + Firebase). A verificação de 15 minutos continua como reserva.
+- Anotação com calendário: ao escrever uma anotação, escolha no calendário o dia em que ela vai valer.
+
+### Melhorias
+- Limpeza interna: removido código antigo sem uso (login local antigo, expo-crypto, importações/estilos/imagens mortos, configuração duplicada e fluxo antigo de publicação), sem mudar nada do que você usa.
+
+### Tutorial das novidades
+- atualizacao: O aviso de nova versão agora também chega instantâneo na barra de notificações, mesmo com o aplicativo fechado. Aqui nas Configurações você continua vendo a versão e pode verificar na hora.
+- anotacoes: Ao adicionar ou editar uma anotação no detalhe do dia, o calendário do editor deixa escolher o dia em que ela vai valer.
+
+---
+
 ## [1.4.2] — 24 de dezembro de 2026
 
 ### Melhorias

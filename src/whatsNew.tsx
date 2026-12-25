@@ -13,14 +13,13 @@
 // correções mostra só Melhorias e não inventa tutorial. Se a leitura
 // falhar (sem internet/release ainda não publicada), usa as notas
 // embutidas da versão atual, quando existirem.
-import React, { useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { Animated, Easing, Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Palette } from './lib';
 import type { TutorialStepDef } from './tutorial';
 import { CURRENT_APP_VERSION } from './appUpdate';
 
-const GOLD = '#f2b705';
 const GREEN = '#1e7d46';
 const LAST_SEEN_KEY = 'minha-escala:last-seen-version';
 
@@ -33,14 +32,19 @@ export interface WhatsNewInfo {
 
 // Notas embutidas da versão atual (fallback offline / antes da release).
 const BUNDLED: Record<string, WhatsNewInfo> = {
-  '1.4.2': {
-    version: '1.4.2',
-    additions: [],
-    improvements: [
-      'Anotação mais confortável de escrever: o editor abre em uma folha larga acima do teclado, as frases se ajustam à largura da tela e o texto escrito continua visível junto dos botões Salvar e Cancelar.',
-      'Fechar o teclado também fecha a parte de escrever a anotação quando nada foi escrito; se houver texto, o editor continua aberto para não perder o que foi digitado.',
+  '1.5.0': {
+    version: '1.5.0',
+    additions: [
+      'Aviso instantâneo de atualização: quando uma versão nova é publicada, a notificação chega na barra do celular na hora, mesmo com o aplicativo fechado há dias. A verificação de 15 minutos continua como reserva.',
+      'Anotação com calendário: ao escrever uma anotação, escolha no calendário o dia em que ela vai valer.',
     ],
-    tutorial: [],
+    improvements: [
+      'Limpeza interna: removido código antigo sem uso (login local antigo e peças de versões anteriores), sem mudar nada do que você usa.',
+    ],
+    tutorial: [
+      { key: 'atualizacao', text: 'O aviso de nova versão agora também chega instantâneo na barra de notificações, mesmo com o aplicativo fechado. Aqui nas Configurações você continua vendo a versão e pode verificar na hora.' },
+      { key: 'anotacoes', text: 'Ao adicionar ou editar uma anotação no detalhe do dia, o calendário do editor deixa escolher o dia em que ela vai valer.' },
+    ],
   },
 };
 

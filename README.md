@@ -64,7 +64,6 @@ ano a ano — sem precisar marcar dia por dia.
 
 <p align="center">
   <img src="docs/login.png" width="260" alt="Tela de login do Minha Escala" />
-  <img src="docs/virada-de-pagina.png" width="260" alt="Virada de página do calendário" />
 </p>
 
 ## Como baixar e instalar

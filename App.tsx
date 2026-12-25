@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AccessibilityInfo, ActivityIndicator, Alert, Animated, BackHandler, Easing, Keyboard, KeyboardAvoidingView, Modal, Platform,
   AppState, Dimensions, FlatList, Image, ImageBackground, Pressable, ScrollView, Share, StyleSheet, Switch, Text, TextInput, View,
-  useColorScheme, useWindowDimensions,
+  useColorScheme,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
@@ -17,16 +17,15 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ImagePicker from 'expo-image-picker';
-import * as IntentLauncher from 'expo-intent-launcher';
 import { captureRef } from 'react-native-view-shot';
 import {
   Account, City, DayWeather, MONTHS, Palette, SCALES, STATES, THEMES, ThemeChoice,
-  UserData, WEEKDAYS, addDays, autoTheme, citiesOfUf, dayKind, defaultData,
+  UserData, WEEKDAYS, addDays, citiesOfUf, dayKind, defaultData,
   fetchForecast, fmtBR, fmtDateLong, fmtHours, geocodeCity,
   holidayInfo, holidayName, iso, loadCachedForecast, loadStartup, pad, ufFromCity,
   parseISO, resolveTheme, reverseCity, saveAccounts, saveCachedForecast, saveLastDark, saveSession,
   saveTutorialSeenThisInstall, stripLegacyTutorialSeen,
-  scaleById, shiftMinutes, themeById, toMin, weatherLabel,
+  scaleById, shiftMinutes, themeById, weatherLabel,
 } from './src/lib';
 import { syncReminders } from './src/notifications';
 import {
@@ -445,7 +444,6 @@ export default function App() {
   const [monthMoving, setMonthMoving] = useState<null | { dir: number; toY: number; toM: number }>(null);
   const [reducedMotion, setReducedMotion] = useState(false);
   const pendingRef = useRef<null | { y: number; m: number; selectToday: boolean }>(null);
-  const midTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scaleFade = useRef(new Animated.Value(1)).current;
   const prevScale = useRef<string | null>(null);
   const halo = useRef(new Animated.Value(1)).current;
@@ -456,7 +454,6 @@ export default function App() {
   const [tutorialRect, setTutorialRect] = useState<TutorialRect | null>(null);
   const [tutorialTransitioning, setTutorialTransitioning] = useState(false);
   const tutorialToken = useRef(0);
-  const tutorialAutoShown = useRef(false);
   // "Já visto" do tutorial é SÓ desta instalação (AsyncStorage local):
   // null = ainda lendo o aparelho; false = primeira instalação ou
   // reinstalação (mostrar, com Pular); true = já visto nesta instalação
@@ -591,7 +588,6 @@ export default function App() {
         id: user.uid,
         name: user.displayName ?? cached?.name ?? legacy?.name ?? (user.email ?? '').split('@')[0],
         email: user.email ?? '',
-        salt: '', passHash: '',
         createdAt: user.metadata.creationTime ?? cached?.createdAt ?? new Date().toISOString(),
         data: { ...defaultData(), ...(cached?.data ?? legacy?.data ?? {}) },
         savedAt: cached?.savedAt ?? new Date().toISOString(),
@@ -728,18 +724,6 @@ export default function App() {
     if (patch.notif || patch.scaleId || patch.scaleStart || patch.hours) syncReminders(next.data);
   }, [account, persist]);
 
-  const tutorialTargetRef = useCallback((step: number) => {
-    const action = tutorialSteps[step]?.action ?? 'welcome';
-    if (action === 'calendar' || action === 'colors') return calendarCardRef.current;
-    if (action.startsWith('panel:')) return panelRef.current;
-    if (action === 'month') return monthControlsRef.current;
-    if (action === 'legend') return legendDetailRef.current;
-    if (action === 'gear') return gearRef.current;
-    if (action === 'share') return shareRef.current;
-    if (action.startsWith('settings:')) return settingsRefs.current[action.split(':')[1]];
-    if (action.startsWith('theme:')) return themeRefs.current[action.split(':')[1]];
-    return null;
-  }, [tutorialSteps]);
 
   // Transição do tutorial sem salto: a troca de tela/painel/rolagem
   // acontece atrás do escurecimento (sem recorte), de forma instantânea;
@@ -1628,9 +1612,15 @@ function DayDetail({ pal, data, update, dateIso, wx, glass }: any) {
   const note: string = data.notes?.[dateIso] ?? '';
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(note);
+  // Dia em que a anotação vale: começa no dia tocado, mas o calendário
+  // do editor deixa escolher outro dia (a anotação muda de dia ao salvar).
+  const [noteDate, setNoteDate] = useState(dateIso);
+  const [showNotePicker, setShowNotePicker] = useState(false);
+  const openEditor = () => { setDraft(note); setNoteDate(dateIso); setEditing(true); };
   const saveNote = () => {
     const notes = { ...(data.notes ?? {}) };
-    if (draft.trim()) notes[dateIso] = draft.trim(); else delete notes[dateIso];
+    if (noteDate !== dateIso) delete notes[dateIso];
+    if (draft.trim()) notes[noteDate] = draft.trim(); else delete notes[noteDate];
     update({ notes });
     setEditing(false);
   };
@@ -1642,8 +1632,10 @@ function DayDetail({ pal, data, update, dateIso, wx, glass }: any) {
   };
   const closeEditor = useCallback(() => {
     setDraft(note);
+    setNoteDate(dateIso);
+    setShowNotePicker(false);
     setEditing(false);
-  }, [note]);
+  }, [note, dateIso]);
 
   // Fechar o teclado também fecha a escrita, mas só quando não há nada
   // escrito. Com texto no rascunho, o editor continua aberto para a
@@ -1681,7 +1673,7 @@ function DayDetail({ pal, data, update, dateIso, wx, glass }: any) {
         {note ? (<>
           <Text style={{ color: pal.text, fontSize: 14.5, lineHeight: 20, flexShrink: 1 }}>{note}</Text>
           <View style={{ flexDirection: 'row', gap: 14, marginTop: 8 }}>
-            <Pressable onPress={() => { setDraft(note); setEditing(true); }} hitSlop={8}>
+            <Pressable onPress={openEditor} hitSlop={8}>
               <Text style={{ color: pal.primary, fontWeight: '800' }}>Editar</Text>
             </Pressable>
             <Pressable onPress={deleteNote} hitSlop={8}>
@@ -1689,7 +1681,7 @@ function DayDetail({ pal, data, update, dateIso, wx, glass }: any) {
             </Pressable>
           </View>
         </>) : (
-          <Pressable onPress={() => { setDraft(''); setEditing(true); }} hitSlop={8}>
+          <Pressable onPress={openEditor} hitSlop={8}>
             <Text style={{ color: pal.primary, fontWeight: '800' }}>＋ Adicionar anotação</Text>
           </Pressable>
         )}
@@ -1718,9 +1710,23 @@ function DayDetail({ pal, data, update, dateIso, wx, glass }: any) {
         }}>
           <FadeSlide duration={320}>
             <Text style={[styles.panelTitle, { color: pal.text, marginBottom: 4 }]}>✍️ Anotação do dia</Text>
-            <Text style={{ color: pal.muted, fontSize: 13.5, lineHeight: 19, marginBottom: 14, textTransform: 'capitalize' }}>
-              {fmtDateLong(date)}
+            <Text style={{ color: pal.muted, fontSize: 13.5, lineHeight: 19, marginBottom: 14 }}>
+              Escolha no calendário o dia em que esta anotação vai valer.
             </Text>
+            <PickerField label="Dia da anotação" pal={pal} icon="🗓️"
+              value={fmtBR(noteDate)} onPress={() => { Keyboard.dismiss(); setShowNotePicker(true); }} />
+            {showNotePicker && (
+              <DateTimePicker value={parseISO(noteDate)} mode="date" display="default" locale="pt-BR"
+                onChange={(event: any, picked?: Date) => {
+                  setShowNotePicker(false);
+                  if (event.type === 'set' && picked) setNoteDate(iso(picked));
+                }} />
+            )}
+            {noteDate !== dateIso && data.notes?.[noteDate] ? (
+              <Text style={{ color: pal.muted, fontSize: 13, lineHeight: 18, marginBottom: 10 }}>
+                Esse dia já tem uma anotação; salvar substitui a que está lá.
+              </Text>
+            ) : null}
             <TextInput value={draft} onChangeText={setDraft} multiline autoFocus
               placeholder="Escreva sua anotação…" placeholderTextColor={pal.muted}
               textAlignVertical="top" scrollEnabled
@@ -2216,7 +2222,7 @@ function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, u
           </View>
           {data.themeChoice === 'auto' && <Text style={{ color: pal.primary, fontWeight: '800' }}>✓</Text>}
         </Pressable></FadeSlide>
-        {THEMES.map((t, ti) => (
+        {THEMES.map((t) => (
           <FadeSlide key={t.id} instant={tutorialActive}>
           <Pressable onPress={() => update({ themeChoice: t.id as ThemeChoice })}
             style={({ pressed }: any) => [styles.menuItem, { opacity: pressed ? 0.88 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] }, { backgroundColor: pal.surface, borderColor: data.themeChoice === t.id ? pal.primary : pal.border, borderWidth: data.themeChoice === t.id ? 2 : 1 }]}>
@@ -2373,10 +2379,6 @@ const styles = StyleSheet.create({
   title: { fontSize: 26, fontWeight: '800' },
   headerRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 6 },
   gear: { width: 44, height: 44, borderRadius: 14, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  bannerFabric: {
-    borderWidth: 1.5, borderRadius: 10, padding: 3, transform: [{ rotate: '-1deg' }],
-    shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 4, shadowOffset: { width: 0, height: 2 }, elevation: 3,
-  },
   circlesRow: { flexDirection: 'row', gap: 8, marginVertical: 10 },
   circle: {
     flex: 1, height: 80, borderRadius: 999, borderWidth: 1,
@@ -2421,9 +2423,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: 5,
     borderWidth: 2, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 8, minWidth: 92, justifyContent: 'center',
     shadowOpacity: 0.35, shadowRadius: 5, shadowOffset: { width: 0, height: 2 }, elevation: 4,
-  },
-  foldShadow: {
-    position: 'absolute', top: 0, bottom: 0, left: 0, width: 70,
   },
   legendDetailRow: { flexDirection: 'row', gap: 10, alignItems: 'stretch', marginTop: 14 },
   legendCard: { width: '37%', marginBottom: 0, padding: 12 },

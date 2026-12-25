@@ -1,6 +1,5 @@
 // Minha Escala — biblioteca base: tipos, temas, feriados, escalas, clima.
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as Crypto from 'expo-crypto';
 import citiesData from './cities.json';
 
 export type ThemeId = 'padrao' | 'natal' | 'ano-novo' | 'carnaval' | 'pascoa' | 'festa-junina' | 'halloween' | 'praia' | 'floresta' | 'espaco' | 'retro' | 'pastel' | 'neon';
@@ -23,7 +22,7 @@ export interface UserData {
   backupAuto?: boolean;
 }
 export interface Account {
-  id: string; name: string; email: string; salt: string; passHash: string;
+  id: string; name: string; email: string;
   createdAt: string; data: UserData; savedAt?: string;
   photoURL?: string | null; provider?: string; // 'google.com' | 'password' (conta na nuvem)
 }
@@ -279,17 +278,11 @@ export function stripLegacyTutorialSeen<T extends object>(data: T): T {
   return rest as T;
 }
 
-export async function loadAccounts(): Promise<Account[]> {
-  try { const raw = await AsyncStorage.getItem(K_ACCOUNTS); return raw ? JSON.parse(raw) : []; }
-  catch { return []; }
-}
 export async function saveAccounts(list: Account[]) {
   await AsyncStorage.setItem(K_ACCOUNTS, JSON.stringify(list));
 }
-export const loadSession = () => AsyncStorage.getItem(K_SESSION);
 export const saveSession = (id: string | null) =>
   id ? AsyncStorage.setItem(K_SESSION, id) : AsyncStorage.removeItem(K_SESSION);
-export const loadLastDark = async () => (await AsyncStorage.getItem(K_DARK)) === '1';
 export const saveLastDark = (v: boolean) => AsyncStorage.setItem(K_DARK, v ? '1' : '0');
 
 /** Abertura rápida: contas, sessão lembrada e modo escuro numa leitura só. */
@@ -317,11 +310,6 @@ export async function loadStartup(): Promise<{
     return { accounts: [], sessionId: null, lastDark: false, tutorialSeenThisInstall: false, hadExistingInstall: false };
   }
 }
-
-export async function hashPassword(password: string, salt: string) {
-  return Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, `${salt}:${password}`);
-}
-export const newSalt = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
 
 // ---------- clima (Open-Meteo + cidades IBGE locais) ----------
 export interface DayWeather { date: string; code: number; tmax: number; tmin: number; rain: number }

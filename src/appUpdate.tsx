@@ -1,23 +1,13 @@
-// Atualização dentro do aplicativo (fluxo aprovado na prévia
-// atualizacao-fluxo-v2): quando uma versão nova é lançada no GitHub,
-// aparece um card pequeno animado avisando; SÓ o botão Visualizar abre
-// o card de informações (com o aviso de que não atualizar pode causar
-// mau funcionamento); Atualizar agora baixa o APK de verdade, com a
-// barrinha seguindo os bytes reais do download (nada de dado falso);
-// ao terminar, um card pergunta se quer instalar e o Android pede a
-// confirmação final (na primeira vez, também a permissão de instalar
-// aplicativos). Depois dispensa aquela versão: ela não volta a avisar,
-// só uma versão ainda mais nova avisa de novo. Tocar em qualquer outro
-// lugar dos cards não abre nada — só os botões respondem.
-//
-// Contrato com a loja (o aplicativo só lê; publicar continua manual):
-//   GET https://j3store.bieelsilva2020.workers.dev/api/app-update?app=minha-escala
-//   → { "version": "1.2.0", "versionCode": 3, "releasedAt": "2027-01-15",
-//       "sizeBytes": 77779464, "changes": ["...", "..."],
-//       "apkUrl": "https://github.com/i3ieel/minha-escala/releases/download/v1.2.0/Minha-Escala.apk" }
-// Sem lançamento novo, a loja responde 404 ou {} e nada aparece.
-// Qualquer resposta fora desse formato é ignorada em silêncio.
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+// Atualização dentro do aplicativo: o app consulta a release mais
+// recente do GitHub (i3ieel/minha-escala) ao abrir e em segundo plano
+// a cada 15 minutos (reserva). Além disso, registra o aparelho no
+// servidorzinho de avisos (Cloudflare) para receber notificação
+// instantânea via Firebase (FCM) quando uma versão nova é publicada.
+// Ao abrir, aparece DIRETO o card da nova versão; Atualizar baixa o
+// APK dentro do app com progresso real; Instalar abre o instalador do
+// Android e, ao voltar, o app reinicia já atualizado. Só os botões
+// dos cards respondem; tocar fora não faz nada.
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Animated, AppState, BackHandler, Easing, Image, Modal, Platform, Pressable, ScrollView, Text, View,
 } from 'react-native';
@@ -41,8 +31,9 @@ const BACKGROUND_INTERVAL_KEY = 'minha-escala:update-background-interval-minutes
 const BACKGROUND_INTERVAL_MINUTES = 15;
 const UPDATE_TASK = 'minha-escala-verificar-atualizacao';
 const DISMISSED_KEY = 'minha-escala:update-dismissed-version';
+const PUSH_REGISTERED_KEY = 'minha-escala:push-registered';
+const PUSH_SERVER_URL = 'https://minha-escala-push.bieelsilva2020.workers.dev';
 const CURRENT_VERSION: string = appConfig.expo.version;
-const CURRENT_CODE: number = appConfig.expo.android.versionCode;
 const PACKAGE_NAME: string = appConfig.expo.android.package;
 // O APK só pode vir dos endereços oficiais do projeto.
 const ALLOWED_APK_HOSTS = new Set([
@@ -53,9 +44,9 @@ const ALLOWED_APK_HOSTS = new Set([
 export interface AppUpdateInfo {
   version: string;
   versionCode: number | null;
-  releasedAt: string | null; // ISO yyyy-mm-dd, como lançado na loja
-  sizeBytes: number | null; // tamanho real registrado na loja
-  changes: string[]; // novidades reais registradas na loja
+  releasedAt: string | null; // ISO yyyy-mm-dd, data da release no GitHub
+  sizeBytes: number | null; // tamanho real do APK na release
+  changes: string[]; // novidades do texto da release
   apkUrl: string;
 }
 
@@ -136,6 +127,12 @@ export const CURRENT_APP_VERSION = CURRENT_VERSION;
 
 // Notificação aparece também com o app aberto (banner + barra do Android).
 try {
+  Notifications.addNotificationReceivedListener(n => {
+    const d = n.request.content.data;
+    if (d?.type === 'app-update' && typeof d?.version === 'string') {
+      AsyncStorage.setItem(NOTIFIED_KEY, d.version).catch(() => {});
+    }
+  });
   Notifications.setNotificationHandler({
     handleNotification: async () => ({
       shouldPlaySound: false,
@@ -145,6 +142,38 @@ try {
     }),
   });
 } catch {}
+
+/** Registra o aparelho no servidor de avisos instantâneos (Cloudflare),
+ *  para a notificação de nova versão chegar via Firebase (FCM) na hora
+ *  da publicação, mesmo com o app fechado há dias. Silencioso se falhar:
+ *  a verificação de 15 minutos continua como reserva. */
+export async function registerForInstantUpdatePush() {
+  try {
+    if (Platform.OS !== 'android') return;
+    const perm = await Notifications.getPermissionsAsync();
+    if (perm.status !== 'granted') return;
+    const projectId = (appConfig.expo as any)?.extra?.eas?.projectId;
+    if (!projectId) return;
+    const token = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
+    if (!token) return;
+    const saved = await AsyncStorage.getItem(PUSH_REGISTERED_KEY).catch(() => null);
+    const [savedToken, savedAt] = (saved ?? '').split('|');
+    if (savedToken === token && Date.now() - Number(savedAt || 0) < 7 * 24 * 3600 * 1000) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const res = await fetch(`${PUSH_SERVER_URL}/register`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ token, version: CURRENT_VERSION, platform: 'android' }),
+        signal: controller.signal,
+      });
+      if (res.ok) {
+        await AsyncStorage.setItem(PUSH_REGISTERED_KEY, `${token}|${Date.now()}`).catch(() => {});
+      }
+    } finally { clearTimeout(timer); }
+  } catch {}
+}
 
 /** Prepara canal + permissão UMA vez, já na abertura, para a notificação
  *  de nova versão poder aparecer mesmo com o app fechado/em segundo plano. */
@@ -163,6 +192,7 @@ export async function prepareUpdateNotifications() {
       await AsyncStorage.setItem(PERMISSION_ASKED_KEY, '1').catch(() => {});
       await Notifications.requestPermissionsAsync();
     }
+    registerForInstantUpdatePush();
   } catch {}
 }
 
@@ -171,6 +201,15 @@ export async function notifyUpdateAvailable(update: AppUpdateInfo, askPermission
   try {
     const notified = await AsyncStorage.getItem(NOTIFIED_KEY).catch(() => null);
     if (notified === update.version) return;
+    // O aviso instantâneo (push) já pode estar na barra: não duplicar.
+    try {
+      const presented = await Notifications.getPresentedNotificationsAsync();
+      if (presented.some(n => n.request.content.data?.type === 'app-update'
+        && n.request.content.data?.version === update.version)) {
+        await AsyncStorage.setItem(NOTIFIED_KEY, update.version).catch(() => {});
+        return;
+      }
+    } catch {}
     if (Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync('atualizacoes', {
         name: 'Atualizações do aplicativo',
