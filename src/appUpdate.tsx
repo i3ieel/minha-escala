@@ -37,6 +37,8 @@ const GITHUB_LATEST_RELEASE_URL =
   'https://api.github.com/repos/i3ieel/minha-escala/releases/latest';
 const NOTIFIED_KEY = 'minha-escala:update-notified-version';
 const PERMISSION_ASKED_KEY = 'minha-escala:update-notification-permission-asked';
+const BACKGROUND_INTERVAL_KEY = 'minha-escala:update-background-interval-minutes';
+const BACKGROUND_INTERVAL_MINUTES = 15;
 const UPDATE_TASK = 'minha-escala-verificar-atualizacao';
 const DISMISSED_KEY = 'minha-escala:update-dismissed-version';
 const CURRENT_VERSION: string = appConfig.expo.version;
@@ -214,10 +216,67 @@ try {
 export async function registerUpdateBackgroundCheck() {
   try {
     const status = await BackgroundTask.getStatusAsync();
-    if (status === BackgroundTask.BackgroundTaskStatus.Available) {
-      await BackgroundTask.registerTaskAsync(UPDATE_TASK, { minimumInterval: 60 });
+    if (status !== BackgroundTask.BackgroundTaskStatus.Available) return;
+    // 15 min é o menor intervalo periódico que o Android aceita. Se uma
+    // versão antiga registrou 60 min, troca uma única vez (desregistrar a
+    // cada abertura reiniciaria a contagem e atrasaria o aviso).
+    const registered = await TaskManager.isTaskRegisteredAsync(UPDATE_TASK).catch(() => false);
+    const savedInterval = await AsyncStorage.getItem(BACKGROUND_INTERVAL_KEY).catch(() => null);
+    if (registered && savedInterval !== String(BACKGROUND_INTERVAL_MINUTES)) {
+      await BackgroundTask.unregisterTaskAsync(UPDATE_TASK).catch(() => {});
+    }
+    if (!registered || savedInterval !== String(BACKGROUND_INTERVAL_MINUTES)) {
+      await BackgroundTask.registerTaskAsync(UPDATE_TASK, {
+        minimumInterval: BACKGROUND_INTERVAL_MINUTES,
+      });
+      await AsyncStorage.setItem(BACKGROUND_INTERVAL_KEY, String(BACKGROUND_INTERVAL_MINUTES)).catch(() => {});
     }
   } catch {}
+}
+
+/** Abre o ajuste certo para a pessoa liberar os avisos de atualização. */
+export async function openUpdateNotificationSettings() {
+  try {
+    const perm = await Notifications.getPermissionsAsync();
+    if (perm.status !== 'granted' && perm.canAskAgain !== false) {
+      const asked = await Notifications.requestPermissionsAsync();
+      if (asked.status === 'granted') return true;
+    }
+    if (Platform.OS === 'android') {
+      await IntentLauncher.startActivityAsync('android.settings.APP_NOTIFICATION_SETTINGS', {
+        extra: { 'android.provider.extra.APP_PACKAGE': PACKAGE_NAME },
+      });
+    }
+  } catch {
+    try {
+      await IntentLauncher.startActivityAsync('android.settings.APPLICATION_DETAILS_SETTINGS', {
+        data: `package:${PACKAGE_NAME}`,
+      });
+    } catch {}
+  }
+  return false;
+}
+
+/** Pede ao Android para não segurar o Minha Escala na economia de
+ *  bateria — é isso que costuma atrasar/impedir o aviso em segundo
+ *  plano. A confirmação é sempre da pessoa, na tela do Android. */
+export async function requestBackgroundBatteryExemption() {
+  try {
+    await IntentLauncher.startActivityAsync(
+      'android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
+      { data: `package:${PACKAGE_NAME}` },
+    );
+  } catch {
+    try {
+      await IntentLauncher.startActivityAsync('android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS');
+    } catch {
+      try {
+        await IntentLauncher.startActivityAsync('android.settings.APPLICATION_DETAILS_SETTINGS', {
+          data: `package:${PACKAGE_NAME}`,
+        });
+      } catch {}
+    }
+  }
 }
 
 // Ponte Configurações -> fluxo de cards (item visível da versão).
@@ -227,6 +286,7 @@ export function requestUpdateFlowOpen() { openUpdateListener?.(); }
 export function UpdateSettingsItem({ pal, dark, compact = false }: { pal: Palette; dark: boolean; compact?: boolean }) {
   const [status, setStatus] = useState<'checking' | 'latest' | 'available' | 'offline'>('checking');
   const [found, setFound] = useState<AppUpdateInfo | null>(null);
+  const [notificationsOn, setNotificationsOn] = useState<boolean | null>(null);
   const check = useCallback(async (force: boolean) => {
     setStatus('checking');
     const u = await checkGithubForUpdate(force);
@@ -235,6 +295,47 @@ export function UpdateSettingsItem({ pal, dark, compact = false }: { pal: Palett
     if (u) notifyUpdateAvailable(u, true);
   }, []);
   useEffect(() => { check(false); }, [check]);
+  useEffect(() => {
+    let alive = true;
+    const refreshPermission = () => {
+      Notifications.getPermissionsAsync()
+        .then(p => { if (alive) setNotificationsOn(p.status === 'granted'); })
+        .catch(() => {});
+    };
+    refreshPermission();
+    const sub = AppState.addEventListener('change', st => {
+      if (st === 'active') refreshPermission();
+    });
+    return () => { alive = false; sub.remove(); };
+  }, []);
+  const permissionWarning = notificationsOn === false ? (
+    <View style={{ marginTop: 10, borderRadius: 12, padding: 10,
+      backgroundColor: dark ? 'rgba(242,183,5,0.14)' : '#fff4cf',
+      borderWidth: 1, borderColor: GOLD }}>
+      <Text style={{ color: pal.text, fontWeight: '800', fontSize: 13 }}>
+        ⚠️ Notificações desligadas
+      </Text>
+      <Text style={{ color: pal.muted, fontSize: 12.5, marginTop: 3 }}>
+        Sem essa permissão, o aviso de nova versão não aparece na barra do celular.
+      </Text>
+      <View style={{ marginTop: 8 }}>
+        <UpdateButton label="Ativar notificações" primary pal={pal} dark={dark}
+          onPress={async () => {
+            const granted = await openUpdateNotificationSettings();
+            if (granted) setNotificationsOn(true);
+          }} />
+      </View>
+    </View>
+  ) : null;
+  const batteryButton = (
+    <View style={{ marginTop: 8 }}>
+      <UpdateButton label="🔋 Permitir segundo plano" pal={pal} dark={dark}
+        onPress={requestBackgroundBatteryExemption} />
+      <Text style={{ color: pal.muted, fontSize: 11.5, marginTop: 5, textAlign: 'center' }}>
+        Evita a economia de bateria segurar o aviso de atualização.
+      </Text>
+    </View>
+  );
   if (compact) {
     return (
       <View style={{ flex: 1, backgroundColor: pal.surface, borderColor: pal.border, borderWidth: 1,
@@ -251,6 +352,8 @@ export function UpdateSettingsItem({ pal, dark, compact = false }: { pal: Palett
             ? <UpdateButton label="Visualizar" primary pal={pal} dark={dark} onPress={requestUpdateFlowOpen} />
             : <UpdateButton label="Verificar" pal={pal} dark={dark} onPress={() => check(true)} />}
         </View>
+        {permissionWarning}
+        {batteryButton}
       </View>
     );
   }
@@ -274,6 +377,8 @@ export function UpdateSettingsItem({ pal, dark, compact = false }: { pal: Palett
           <UpdateButton label="Visualizar" primary pal={pal} dark={dark} onPress={requestUpdateFlowOpen} />
         )}
       </View>
+      {permissionWarning}
+      {batteryButton}
     </View>
   );
 }

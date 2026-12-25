@@ -10,6 +10,14 @@ O APK de cada versão publicada fica na
 
 ---
 
+## [1.4.1] — 24 de dezembro de 2026
+
+### Melhorias
+- Aviso de atualização mais confiável: verificação em segundo plano a cada 15 minutos (o menor intervalo que o Android aceita), botão para permitir o segundo plano sem a economia de bateria segurar e aviso nas Configurações se as notificações estiverem desligadas, com botão para ativar.
+- Removida a opção de tornar o Minha Escala aplicativo padrão das Configurações.
+
+---
+
 ## [1.4.0] — 24 de dezembro de 2026
 
 ### Adições

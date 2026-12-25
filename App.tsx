@@ -1996,15 +1996,6 @@ function SettingsScreens({ screen, navigate, goBack, pal, dark, account, data, u
           sub={`${themeLabel}${dark ? ' · modo escuro' : ''}${data.background?.mode === 'photo' ? ' · minha foto' : ''}`} to="theme" refKey="theme" />
         <SettingsMenuItem pal={pal} navigate={navigate} settingsRefs={settingsRefs} tutorialActive={tutorialActive} icon="🔔" title="Lembretes"
           sub={data.notif.enabled ? `Ligado · véspera às ${data.notif.time}` : 'Desligado'} to="notif" refKey="notif" />
-        <SettingsMenuItem pal={pal} navigate={navigate} settingsRefs={settingsRefs} tutorialActive={tutorialActive} icon="📌" title="Aplicativo padrão"
-          sub="Tornar o Minha Escala padrão no celular" refKey="default"
-          onPress={async () => {
-            try { await IntentLauncher.startActivityAsync('android.settings.MANAGE_DEFAULT_APPS_SETTINGS'); }
-            catch {
-              try { await IntentLauncher.startActivityAsync('android.settings.SETTINGS'); }
-              catch { Alert.alert('Não consegui abrir', 'Abra Configurações do Android, Aplicativos, Aplicativos padrão.'); }
-            }
-          }} />
         <View style={{ flexDirection: 'row', gap: 10, alignItems: 'stretch' }}>
           <View ref={r => { if (settingsRefs) settingsRefs.current.update = r; }} collapsable={false} style={{ flex: 1 }}>
             <FadeSlide instant={tutorialActive} style={{ flex: 1 }}><UpdateSettingsItem compact pal={pal} dark={dark} /></FadeSlide>

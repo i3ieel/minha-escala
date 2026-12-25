@@ -33,33 +33,17 @@ export interface WhatsNewInfo {
 
 // Notas embutidas da versão atual (fallback offline / antes da release).
 const BUNDLED: Record<string, WhatsNewInfo> = {
-  '1.4.0': {
-    version: '1.4.0',
-    additions: [
-      'Backup automático: suas alterações salvam sozinhas na conta, com último backup e restaurar da nuvem em Perfil e conta.',
-      'Aplicativo padrão: opção nas Configurações para tornar o Minha Escala padrão no celular.',
-      'Temas novos: Praia, Floresta, Espaço, Retrô, Pastel e Neon, em Tema e personalização.',
-      'Cores próprias: escolha as cores de trabalho, folga, feriado e data extra.',
-      'Efeito de vidro: calendário e cards transparentes sobre o fundo, com opção de ativar e desativar.',
-      'Foto com moldura: molduras Dourada, Festiva ou Simples sobre sua foto de fundo.',
-      'Feriados estaduais: usando a cidade e o estado do clima, o feriado do seu estado aparece no calendário e no detalhe do dia.',
-      'Compartilhar e exportar: ícone ao lado da engrenagem para compartilhar imagem ou texto do mês e exportar PDF.',
-      'Anotações no dia: pontinho discreto no dia anotado e anotação no detalhe, sem poluir a tela principal.',
+  '1.4.1': {
+    version: '1.4.1',
+    additions: [],
+    improvements: [
+      'Aviso de atualização mais confiável: verificação em segundo plano a cada 15 minutos (o menor intervalo que o Android aceita), botão para permitir o segundo plano sem a economia de bateria segurar e aviso nas Configurações se as notificações estiverem desligadas, com botão para ativar.',
+      'Removida a opção de tornar o Minha Escala aplicativo padrão das Configurações.',
     ],
-    improvements: [],
-    tutorial: [
-      { key: 'backup', text: 'Em Perfil e conta, o backup automático salva suas alterações sozinho na conta. Aqui você liga, desliga e restaura da nuvem.' },
-      { key: 'padrao', text: 'Nas Configurações, Aplicativo padrão abre os ajustes do Android para tornar o Minha Escala padrão no celular.' },
-      { key: 'temas', text: 'Em Tema e personalização chegaram temas novos: Praia, Floresta, Espaço, Retrô, Pastel e Neon.' },
-      { key: 'cores', text: 'Aqui você escolhe suas cores próprias de trabalho, folga, feriado e data extra, vendo o calendário mudar na hora.' },
-      { key: 'vidro', text: 'O efeito de vidro deixa o calendário e os cards transparentes sobre o fundo. Ligue ou desligue quando quiser.' },
-      { key: 'moldura', text: 'Com uma foto de fundo, escolha a moldura: Dourada, Festiva, Simples ou sem moldura.' },
-      { key: 'feriados', text: 'Os feriados estaduais usam a cidade e o estado do clima: o feriado do seu estado aparece no calendário e no detalhe do dia.' },
-      { key: 'compartilhar', text: 'Este ícone novo, ao lado da engrenagem, compartilha imagem ou texto do mês e exporta o PDF da sua escala.' },
-      { key: 'anotacoes', text: 'Toque num dia e, no detalhe, adicione uma anotação. No calendário fica só um pontinho discreto no dia anotado.' },
-    ],
+    tutorial: [],
   },
 };
+
 
 const cleanLine = (l: string) => l.replace(/^[-*•\s]+/, '').trim();
 
@@ -155,7 +139,6 @@ const KEY_ACTIONS: Record<string, { action: string; target: string; title: strin
   atualizacao: { action: 'settings:update', target: 'Card Atualização do aplicativo', title: 'Nova função: atualização' },
   tutorial: { action: 'settings:tutorial', target: 'Card Como usar', title: 'Nova função: tutorial' },
   backup: { action: 'settings:profile', target: 'Perfil e conta', title: 'Nova função: backup automático' },
-  padrao: { action: 'settings:default', target: 'Aplicativo padrão', title: 'Nova função: aplicativo padrão' },
   temas: { action: 'theme:themes', target: 'Tema do calendário', title: 'Nova função: temas novos' },
   cores: { action: 'theme:colors', target: 'Cores próprias', title: 'Nova função: cores próprias' },
   vidro: { action: 'theme:glass', target: 'Efeito de vidro', title: 'Nova função: efeito de vidro' },
