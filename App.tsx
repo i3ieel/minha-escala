@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AccessibilityInfo, ActivityIndicator, Alert, Animated, BackHandler, Easing, Modal,
+  AccessibilityInfo, ActivityIndicator, Alert, Animated, BackHandler, Easing, Keyboard, KeyboardAvoidingView, Modal, Platform,
   AppState, Dimensions, FlatList, Image, ImageBackground, Pressable, ScrollView, Share, StyleSheet, Switch, Text, TextInput, View,
   useColorScheme, useWindowDimensions,
 } from 'react-native';
@@ -1640,11 +1640,26 @@ function DayDetail({ pal, data, update, dateIso, wx, glass }: any) {
     update({ notes });
     setDraft(''); setEditing(false);
   };
-  return (
+  const closeEditor = useCallback(() => {
+    setDraft(note);
+    setEditing(false);
+  }, [note]);
+
+  // Fechar o teclado também fecha a escrita, mas só quando não há nada
+  // escrito. Com texto no rascunho, o editor continua aberto para a
+  // pessoa revisar, salvar ou cancelar sem perder o que escreveu.
+  useEffect(() => {
+    if (!editing) return;
+    const sub = Keyboard.addListener('keyboardDidHide', () => {
+      if (!draft.trim()) closeEditor();
+    });
+    return () => sub.remove();
+  }, [editing, draft, closeEditor]);
+  return (<>
     <View style={[styles.panel, styles.detailCard, { backgroundColor: glass ? withAlpha(pal.surface, 0.55) : pal.surface, borderColor: glass ? 'rgba(255,255,255,0.45)' : pal.border }]}>
       <Text style={[styles.panelTitle, { color: pal.text, textTransform: 'capitalize', fontSize: 15, lineHeight: 20 }]}>{fmtDateLong(date)}</Text>
       <Topic title="Escala" color={pal.primary} pal={pal}>
-        <Text style={{ color: pal.text }}>
+        <Text style={{ color: pal.text, fontSize: 14.5, lineHeight: 20, flexShrink: 1 }}>
           {kind === 'before'
             ? `Antes do início da escala. A escala ${sc.label} começa em ${fmtBR(data.scaleStart)}, então este dia não entra na contagem.`
             : kind === 'work' ? `Dia de trabalho na escala ${sc.label}.` : `Dia de folga na escala ${sc.label}. 🎉`}
@@ -1652,28 +1667,19 @@ function DayDetail({ pal, data, update, dateIso, wx, glass }: any) {
       </Topic>
       {holiday && (
         <Topic title="Feriado" color={pal.holiday} pal={pal}>
-          <Text style={{ color: pal.text }}>
+          <Text style={{ color: pal.text, fontSize: 14.5, lineHeight: 20, flexShrink: 1 }}>
             {holiday.name} ({holiday.scope === 'estadual' ? `feriado estadual${uf ? ` · ${uf}` : ''}` : 'feriado nacional'})
           </Text>
         </Topic>
       )}
       {isExtra && (
         <Topic title="Data extra" color={pal.extra} pal={pal}>
-          <Text style={{ color: pal.text }}>Você marcou este dia como data extra.</Text>
+          <Text style={{ color: pal.text, fontSize: 14.5, lineHeight: 20, flexShrink: 1 }}>Você marcou este dia como data extra.</Text>
         </Topic>
       )}
       <Topic title="Anotação" color={pal.accent} pal={pal}>
-        {editing ? (<>
-          <TextInput value={draft} onChangeText={setDraft} multiline autoFocus
-            placeholder="Escreva sua anotação deste dia…" placeholderTextColor={pal.muted}
-            style={[styles.input, { backgroundColor: pal.surface, color: pal.text, borderColor: pal.border, minHeight: 64, textAlignVertical: 'top' }]} />
-          <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
-            <View style={{ flex: 1 }}><Btn label="Salvar" pal={pal} onPress={saveNote} /></View>
-            <View style={{ flex: 1 }}><Btn ghost label="Cancelar" pal={pal}
-              onPress={() => { setDraft(note); setEditing(false); }} /></View>
-          </View>
-        </>) : note ? (<>
-          <Text style={{ color: pal.text }}>{note}</Text>
+        {note ? (<>
+          <Text style={{ color: pal.text, fontSize: 14.5, lineHeight: 20, flexShrink: 1 }}>{note}</Text>
           <View style={{ flexDirection: 'row', gap: 14, marginTop: 8 }}>
             <Pressable onPress={() => { setDraft(note); setEditing(true); }} hitSlop={8}>
               <Text style={{ color: pal.primary, fontWeight: '800' }}>Editar</Text>
@@ -1689,7 +1695,7 @@ function DayDetail({ pal, data, update, dateIso, wx, glass }: any) {
         )}
       </Topic>
       <Topic title={data.city ? `Clima em ${data.city.name}` : 'Clima'} color="#0277bd" pal={pal}>
-        <Text style={{ color: pal.text }}>
+        <Text style={{ color: pal.text, fontSize: 14.5, lineHeight: 20, flexShrink: 1 }}>
           {!data.city
             ? 'Nenhuma cidade escolhida ainda. Escolha na aba Clima para ver a previsão.'
             : wx
@@ -1698,7 +1704,41 @@ function DayDetail({ pal, data, update, dateIso, wx, glass }: any) {
         </Text>
       </Topic>
     </View>
-  );
+
+    {/* Editor em folha larga, dimensionado acima do teclado: as frases
+        têm a largura toda da tela para se ajustar e o texto escrito,
+        junto dos botões, continua visível enquanto a pessoa digita. */}
+    <Modal visible={editing} transparent animationType="slide" onRequestClose={closeEditor}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.55)' }}>
+        <View style={{
+          backgroundColor: pal.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24,
+          paddingHorizontal: 20, paddingTop: 18, paddingBottom: 22, maxHeight: '88%',
+        }}>
+          <FadeSlide duration={320}>
+            <Text style={[styles.panelTitle, { color: pal.text, marginBottom: 4 }]}>✍️ Anotação do dia</Text>
+            <Text style={{ color: pal.muted, fontSize: 13.5, lineHeight: 19, marginBottom: 14, textTransform: 'capitalize' }}>
+              {fmtDateLong(date)}
+            </Text>
+            <TextInput value={draft} onChangeText={setDraft} multiline autoFocus
+              placeholder="Escreva sua anotação…" placeholderTextColor={pal.muted}
+              textAlignVertical="top" scrollEnabled
+              style={[styles.input, {
+                backgroundColor: pal.surfaceAlt, color: pal.text, borderColor: pal.border,
+                width: '100%', minHeight: 112, maxHeight: 190,
+                paddingHorizontal: 14, paddingVertical: 13,
+                fontSize: 16, lineHeight: 22,
+              }]} />
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
+              <View style={{ flex: 1 }}><Btn label="Salvar" pal={pal} onPress={saveNote} /></View>
+              <View style={{ flex: 1 }}><Btn ghost label="Cancelar" pal={pal} onPress={closeEditor} /></View>
+            </View>
+          </FadeSlide>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  </>);
 }
 
 /* ---------- login ---------- */

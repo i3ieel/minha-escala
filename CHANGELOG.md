@@ -10,6 +10,14 @@ O APK de cada versão publicada fica na
 
 ---
 
+## [1.4.2] — 24 de dezembro de 2026
+
+### Melhorias
+- Anotação mais confortável de escrever: o editor abre em uma folha larga acima do teclado, as frases se ajustam à largura da tela e o texto escrito continua visível junto dos botões Salvar e Cancelar.
+- Fechar o teclado também fecha a parte de escrever a anotação quando nada foi escrito; se houver texto, o editor continua aberto para não perder o que foi digitado.
+
+---
+
 ## [1.4.1] — 24 de dezembro de 2026
 
 ### Melhorias

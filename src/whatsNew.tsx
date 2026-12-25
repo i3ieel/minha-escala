@@ -33,12 +33,12 @@ export interface WhatsNewInfo {
 
 // Notas embutidas da versão atual (fallback offline / antes da release).
 const BUNDLED: Record<string, WhatsNewInfo> = {
-  '1.4.1': {
-    version: '1.4.1',
+  '1.4.2': {
+    version: '1.4.2',
     additions: [],
     improvements: [
-      'Aviso de atualização mais confiável: verificação em segundo plano a cada 15 minutos (o menor intervalo que o Android aceita), botão para permitir o segundo plano sem a economia de bateria segurar e aviso nas Configurações se as notificações estiverem desligadas, com botão para ativar.',
-      'Removida a opção de tornar o Minha Escala aplicativo padrão das Configurações.',
+      'Anotação mais confortável de escrever: o editor abre em uma folha larga acima do teclado, as frases se ajustam à largura da tela e o texto escrito continua visível junto dos botões Salvar e Cancelar.',
+      'Fechar o teclado também fecha a parte de escrever a anotação quando nada foi escrito; se houver texto, o editor continua aberto para não perder o que foi digitado.',
     ],
     tutorial: [],
   },
